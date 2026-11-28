@@ -155,6 +155,8 @@ export function VideoStudioView({
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>(video.aspectRatio || '9:16');
   const [customScript, setCustomScript] = useState('');
   const [customHint, setCustomHint] = useState('');
+  const [selectedSongAssetId, setSelectedSongAssetId] = useState<string>('auto');
+  const [selectedBgmAssetId, setSelectedBgmAssetId] = useState<string>('auto');
 
   // Optional hidden advanced controls (for users who want manual fine-tuning)
   const [showAdvancedEditor, setShowAdvancedEditor] = useState(false);
@@ -420,6 +422,8 @@ export function VideoStudioView({
           dialogueMode: 'bangla',
           recentTitles: videos.slice(0, 8).map((v) => v.title),
           clientCustomAssets,
+          selectedSongAssetId,
+          selectedBgmAssetId,
         }),
       });
       const data = await res.json();
@@ -511,8 +515,9 @@ export function VideoStudioView({
     file: File | undefined
   ) => {
     if (!file) return;
+    stopPlayback();
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       const dataUrl = String(reader.result || '');
       if (!dataUrl) return;
       const nextScenes = video.scenes.map((sc, sI) =>
@@ -525,10 +530,12 @@ export function VideoStudioView({
             }
           : sc
       );
-      onUpdateVideo({ ...video, scenes: nextScenes });
+      const updated: VideoItem = { ...video, scenes: nextScenes };
+      onUpdateVideo(updated);
+      await prepareLipSyncForScript(updated).catch(() => {});
       setStatusMsg({
         type: 'ok',
-        text: 'আপনার নিজস্ব কপিরাইট-ফ্রি অডিও ক্লিপ দৃশ্যে যুক্ত হয়েছে!',
+        text: `আপনার নিজস্ব অডিও ক্লিপ ("${file.name}") দৃশ্য ${sceneIdx + 1}-এ যুক্ত হয়েছে!`,
       });
     };
     reader.readAsDataURL(file);
@@ -893,35 +900,115 @@ export function VideoStudioView({
                 )}
 
                 {hybridAssets.some((a) => isAudioAssetCategory(a.category)) && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] font-semibold text-slate-500 mr-1">
-                      গান / মিউজিক:
-                    </span>
-                    {hybridAssets
-                      .filter((a) => isAudioAssetCategory(a.category))
-                      .map((a) => {
-                        const shortLabel = a.name.replace(/\s*\(.*?\)\s*/g, '').trim() || a.id;
-                        return (
-                          <button
-                            key={a.id}
-                            type="button"
-                            onClick={() => {
-                              if (creationMode !== 'auto') {
-                                setCustomScript((prev) =>
-                                  prev.trim() ? `${prev.trimEnd()} (${shortLabel})` : shortLabel
-                                );
-                              } else {
-                                setCustomHint((prev) =>
-                                  prev.trim() ? `${prev.trimEnd()} (${shortLabel})` : shortLabel
-                                );
-                              }
-                            }}
-                            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-slate-400 hover:text-slate-900 whitespace-nowrap"
-                          >
-                            {shortLabel}
-                          </button>
-                        );
-                      })}
+                  <div className="space-y-2 border-t border-slate-200 pt-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-slate-500 mr-1">
+                        গান / মিউজিক:
+                      </span>
+                      {hybridAssets
+                        .filter((a) => isAudioAssetCategory(a.category))
+                        .map((a) => {
+                          const shortLabel = a.name.replace(/\s*\(.*?\)\s*/g, '').trim() || a.id;
+                          const isPicked =
+                            (a.category === 'audio_song' && selectedSongAssetId === a.id) ||
+                            (a.category === 'audio_bgm' && selectedBgmAssetId === a.id);
+                          return (
+                            <button
+                              key={a.id}
+                              type="button"
+                              onClick={() => {
+                                if (a.category === 'audio_song') {
+                                  setSelectedSongAssetId((prev) =>
+                                    prev === a.id ? 'auto' : a.id
+                                  );
+                                } else if (a.category === 'audio_bgm') {
+                                  setSelectedBgmAssetId((prev) =>
+                                    prev === a.id ? 'auto' : a.id
+                                  );
+                                }
+                                if (creationMode !== 'auto') {
+                                  setCustomScript((prev) =>
+                                    prev.includes(shortLabel)
+                                      ? prev
+                                      : prev.trim()
+                                        ? `${prev.trimEnd()} (${shortLabel})`
+                                        : shortLabel
+                                  );
+                                } else {
+                                  setCustomHint((prev) =>
+                                    prev.includes(shortLabel)
+                                      ? prev
+                                      : prev.trim()
+                                        ? `${prev.trimEnd()} (${shortLabel})`
+                                        : shortLabel
+                                  );
+                                }
+                              }}
+                              className={`rounded-md border px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                                isPicked
+                                  ? 'border-slate-900 bg-slate-900 text-white'
+                                  : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400 hover:text-slate-900'
+                              }`}
+                            >
+                              {shortLabel}
+                            </button>
+                          );
+                        })}
+                    </div>
+
+                    {(hybridAssets.some((a) => a.category === 'audio_song') ||
+                      hybridAssets.some((a) => a.category === 'audio_bgm')) && (
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {hybridAssets.some((a) => a.category === 'audio_song') && (
+                          <div>
+                            <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                              এই ভিডিওর গান (MP3/WAV)
+                            </label>
+                            <select
+                              value={selectedSongAssetId}
+                              onChange={(e) => setSelectedSongAssetId(e.target.value)}
+                              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900"
+                            >
+                              <option value="auto">অটো ম্যাচ (স্ক্রিপ্টে গান/নাম থাকলে)</option>
+                              {hybridAssets
+                                .filter((a) => a.category === 'audio_song')
+                                .map((a) => (
+                                  <option key={a.id} value={a.id}>
+                                    {a.name}
+                                  </option>
+                                ))}
+                              <option value="none">গান ছাড়া</option>
+                            </select>
+                          </div>
+                        )}
+                        {hybridAssets.some(
+                          (a) => a.category === 'audio_bgm' || a.category === 'audio_song'
+                        ) && (
+                          <div>
+                            <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                              ব্যাকগ্রাউন্ড মিউজিক (BGM)
+                            </label>
+                            <select
+                              value={selectedBgmAssetId}
+                              onChange={(e) => setSelectedBgmAssetId(e.target.value)}
+                              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900"
+                            >
+                              <option value="auto">অটো / ডিফল্ট ফোক সুর</option>
+                              {hybridAssets
+                                .filter(
+                                  (a) => a.category === 'audio_bgm' || a.category === 'audio_song'
+                                )
+                                .map((a) => (
+                                  <option key={a.id} value={a.id}>
+                                    {a.name} ({a.category === 'audio_bgm' ? 'BGM' : 'গান লুপ'})
+                                  </option>
+                                ))}
+                              <option value="none">ব্যাকগ্রাউন্ড মিউজিক ছাড়া</option>
+                            </select>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1317,9 +1404,11 @@ export function VideoStudioView({
                                     type="file"
                                     accept="audio/*"
                                     className="hidden"
-                                    onChange={(e) =>
-                                      handleUploadCustomAudio(sIdx, cIdx, e.target.files?.[0])
-                                    }
+                                    onChange={(e) => {
+                                      const picked = e.target.files?.[0];
+                                      e.currentTarget.value = '';
+                                      void handleUploadCustomAudio(sIdx, cIdx, picked);
+                                    }}
                                   />
                                 </label>
                                 {hybridAssets.some(
@@ -1596,6 +1685,42 @@ export function VideoStudioView({
               <div className="min-w-0">
                 <h2 className="text-sm font-bold text-slate-900">লাইভ প্রিভিউ ও MP4 রেন্ডার</h2>
                 <p className="truncate text-[11px] text-slate-500">চলমান প্রজেক্ট: {video.title}</p>
+                {(() => {
+                  const songLabels = Array.from(
+                    new Set(
+                      video.scenes.flatMap((sc) =>
+                        sc.characters
+                          .filter(
+                            (ch) =>
+                              ch.customAudioDataUrl || ch.customAudioUrl || ch.customAudioAssetId
+                          )
+                          .map((ch) => {
+                            const found = ch.customAudioAssetId
+                              ? hybridAssets.find((a) => a.id === ch.customAudioAssetId)
+                              : undefined;
+                            return found?.name || (ch.customAudioDataUrl ? 'নিজস্ব MP3' : 'কাস্টম অডিও');
+                          })
+                      )
+                    )
+                  );
+                  const bgmLabel = video.customBgmName
+                    ? video.customBgmName
+                    : video.customBgmAssetId
+                      ? hybridAssets.find((a) => a.id === video.customBgmAssetId)?.name || 'নিজস্ব BGM'
+                      : '';
+                  if (songLabels.length === 0 && !bgmLabel) return null;
+                  return (
+                    <p className="mt-0.5 truncate text-[11px] font-semibold text-emerald-700">
+                      যুক্ত অডিও:{' '}
+                      {[
+                        songLabels.length > 0 ? `গান (${songLabels.join(', ')})` : '',
+                        bgmLabel ? `BGM (${bgmLabel})` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  );
+                })()}
               </div>
               <span className="font-mono-tabular text-xs text-slate-500 shrink-0">
                 {elapsedSec.toFixed(1)}s / {totalDuration.toFixed(1)}s
