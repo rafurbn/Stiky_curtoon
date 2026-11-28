@@ -901,6 +901,7 @@ app.get('/api/assets/file/:filename', async (req, res) => {
                   : ext === '.m4a'
                     ? 'audio/mp4'
                     : 'image/jpeg';
+    await fs.access(filePath);
     res.setHeader('Content-Type', mime);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     return res.sendFile(filePath);
@@ -1308,6 +1309,8 @@ app.post('/api/generate-video', async (req, res) => {
       dialogueMode = 'bangla',
       recentTitles = [],
       clientCustomAssets = [],
+      selectedSongAssetId = 'auto',
+      selectedBgmAssetId = 'auto',
     } = req.body ?? {};
 
     const safeAspect = aspectRatio === '1:1' ? '1:1' : '9:16';
@@ -1410,6 +1413,11 @@ app.post('/api/generate-video', async (req, res) => {
       const bgmPool = hybridCatalog.filter((a) => a.category === 'audio_bgm');
       let chosenMusicStyle = currentMusicStyle;
 
+      const safeSongPickId =
+        typeof selectedSongAssetId === 'string' ? selectedSongAssetId.trim() : 'auto';
+      const safeBgmPickId =
+        typeof selectedBgmAssetId === 'string' ? selectedBgmAssetId.trim() : 'auto';
+
       if (
         (!chosenMusicStyle || chosenMusicStyle === 'cinematic_parody') &&
         /(গান|গাই|সুর|বাঁশি|দোতারা|মাঠ|গ্রাম|মেঠো|ফোক|folk)/.test(fullTextContext.toLowerCase())
@@ -1417,11 +1425,33 @@ app.post('/api/generate-video', async (req, res) => {
         chosenMusicStyle = 'folk';
       }
 
-      const matchedBgm =
-        matchBestAudioAsset('audio_bgm', fullTextContext) ||
-        (/(গান|সুর|ফোক|গ্রাম|মাঠ|folk)/.test(fullTextContext.toLowerCase()) && bgmPool.length === 1
-          ? bgmPool[0]
-          : undefined);
+      let matchedBgm: HybridAssetMeta | undefined;
+      if (safeBgmPickId === 'none') {
+        chosenMusicStyle = 'none';
+        matchedBgm = undefined;
+      } else if (safeBgmPickId && safeBgmPickId !== 'auto') {
+        matchedBgm =
+          hybridCatalog.find((a) => a.id === safeBgmPickId) ||
+          bgmPool.find((a) => a.id === safeBgmPickId);
+      } else {
+        matchedBgm =
+          matchBestAudioAsset('audio_bgm', fullTextContext) ||
+          (/(গান|সুর|ফোক|গ্রাম|মাঠ|folk)/.test(fullTextContext.toLowerCase())
+            ? bgmPool.find((a) => a.source === 'uploaded') || bgmPool[0]
+            : undefined);
+      }
+
+      const forcedSong =
+        safeSongPickId && safeSongPickId !== 'auto' && safeSongPickId !== 'none'
+          ? hybridCatalog.find((a) => a.id === safeSongPickId) ||
+            songPool.find((a) => a.id === safeSongPickId)
+          : undefined;
+      const explicitContextSong = matchBestAudioAsset('audio_song', fullTextContext);
+      const latestSongFallback =
+        songPool.find((a) => a.source === 'uploaded') || songPool[0];
+
+      let attachedSongAny = false;
+      let attachedSongName: string | undefined;
 
       for (const sc of sceneList) {
         const scCaption = String(sc.captionTop || '');
@@ -1429,19 +1459,29 @@ app.post('/api/generate-video', async (req, res) => {
           ? (sc.characters as Array<Record<string, unknown>>)
           : [];
         for (const ch of chars) {
-          if (ch.customAudioUrl || ch.customAudioDataUrl) continue;
+          if (ch.customAudioUrl || ch.customAudioDataUrl || ch.customAudioAssetId) {
+            attachedSongAny = true;
+            continue;
+          }
           const actionLow = String(ch.action || '').toLowerCase();
           const speechLow = String(ch.speech || '').toLowerCase();
           const nameLow = String(ch.name || '').toLowerCase();
           const charQuery = `${nameLow} ${actionLow} ${speechLow} ${scCaption}`;
 
-          if (/(sing|গান|সুর)/.test(`${actionLow} ${scCaption}`)) {
+          if (
+            safeSongPickId !== 'none' &&
+            /(sing|গান|গাই|সুর|গুনগুন)/.test(`${actionLow} ${scCaption} ${speechLow}`)
+          ) {
             const matchedSong =
+              forcedSong ||
               matchBestAudioAsset('audio_song', `${speechLow} ${scCaption} ${fullTextContext}`) ||
-              (songPool.length === 1 ? songPool[0] : undefined);
+              explicitContextSong ||
+              latestSongFallback;
             if (matchedSong) {
               if (matchedSong.url) ch.customAudioUrl = matchedSong.url;
               ch.customAudioAssetId = matchedSong.id;
+              attachedSongAny = true;
+              attachedSongName = matchedSong.name;
               continue;
             }
           }
@@ -1454,11 +1494,27 @@ app.post('/api/generate-video', async (req, res) => {
         }
       }
 
+      // If user explicitly picked a song in Studio OR mentioned a song name/keyword in the script
+      // without triggering an explicit 'singing' action, attach it cleanly to Scene 0 lead character
+      const fallbackDirectSong = forcedSong || (safeSongPickId === 'auto' ? explicitContextSong : undefined);
+      if (!attachedSongAny && fallbackDirectSong && sceneList.length > 0) {
+        const firstScene = sceneList[0];
+        const firstChars = Array.isArray(firstScene?.characters)
+          ? (firstScene.characters as Array<Record<string, unknown>>)
+          : [];
+        if (firstChars.length > 0) {
+          if (fallbackDirectSong.url) firstChars[0].customAudioUrl = fallbackDirectSong.url;
+          firstChars[0].customAudioAssetId = fallbackDirectSong.id;
+          attachedSongName = fallbackDirectSong.name;
+        }
+      }
+
       return {
         musicStyle: chosenMusicStyle,
         customBgmUrl: matchedBgm?.url || undefined,
         customBgmAssetId: matchedBgm?.id || undefined,
         customBgmName: matchedBgm?.name || undefined,
+        attachedSongName,
       };
     };
 
