@@ -302,7 +302,8 @@ function scheduleBackgroundMusic(
   musicTarget: GainNode,
   style: VideoMusicStyle,
   totalSec: number,
-  startOffsetSec: number
+  startOffsetSec: number,
+  baseTime: number
 ) {
   if (style === 'none') return;
 
@@ -310,7 +311,6 @@ function scheduleBackgroundMusic(
     // 100% original copyright-free heroic bass pulse + tension strings pattern
     const tempo = 0.36;
     const bassNotes = [98.0, 98.0, 116.54, 98.0, 130.81, 116.54, 98.0, 87.31];
-    const baseTime = ctx.currentTime + 0.05;
     const remaining = Math.max(0, totalSec - startOffsetSec);
     const steps = Math.floor(remaining / tempo);
     for (let i = 0; i < steps; i++) {
@@ -339,7 +339,6 @@ function scheduleBackgroundMusic(
     const tempo = 0.29;
     const dotaraNotes = [261.63, 293.66, 329.63, 392.0, 440.0, 392.0, 329.63, 293.66];
     const bansuriNotes = [523.25, 0, 587.33, 659.25, 0, 783.99, 659.25, 587.33];
-    const baseTime = ctx.currentTime + 0.05;
     const remaining = Math.max(0, totalSec - startOffsetSec);
     const steps = Math.floor(remaining / tempo);
 
@@ -388,7 +387,6 @@ function scheduleBackgroundMusic(
   };
 
   const notes = scales[style];
-  const baseTime = ctx.currentTime + 0.05;
   const remaining = Math.max(0, totalSec - startOffsetSec);
   const steps = Math.floor(remaining / tempo);
 
@@ -409,21 +407,31 @@ function scheduleBackgroundMusic(
   }
 }
 
+async function fetchValidAudioArrayBuffer(urlOrDataUrl: string): Promise<ArrayBuffer> {
+  const res = await fetch(urlOrDataUrl);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (
+    !urlOrDataUrl.startsWith('data:') &&
+    (ct.includes('text/html') || ct.includes('text/plain') || ct.includes('application/json'))
+  ) {
+    throw new Error(`Unexpected non-audio content-type: ${ct}`);
+  }
+  return await res.arrayBuffer();
+}
+
 async function decodeAudioDataUrl(
   ctx: AudioContext,
   urlOrDataUrl: string,
   backupDataUrl?: string
 ): Promise<AudioBuffer | null> {
   try {
-    const res = await fetch(urlOrDataUrl);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const arr = await res.arrayBuffer();
+    const arr = await fetchValidAudioArrayBuffer(urlOrDataUrl);
     return await ctx.decodeAudioData(arr);
   } catch {
     if (backupDataUrl && backupDataUrl !== urlOrDataUrl) {
       try {
-        const res2 = await fetch(backupDataUrl);
-        const arr2 = await res2.arrayBuffer();
+        const arr2 = await fetchValidAudioArrayBuffer(backupDataUrl);
         return await ctx.decodeAudioData(arr2);
       } catch {
         return null;
@@ -476,38 +484,134 @@ export async function startVideoAudioSession(
   voiceGain.connect(compressor);
 
   const totalSec = script.scenes.reduce((acc, s) => acc + Math.max(1.5, s.durationSec), 0);
-  const baseTime = ctx.currentTime + 0.05;
 
-  const customBgmSrc = resolveAssetUrlWithBackup(script.customBgmUrl, script.customBgmAssetId);
-  let playedCustomBgm = false;
-  if (customBgmSrc && script.musicStyle !== 'none') {
-    const bgmBackup = getAudioBackupDataUrl(script.customBgmUrl, script.customBgmAssetId);
-    const bgmBuf = await decodeAudioDataUrl(ctx, customBgmSrc, bgmBackup);
-    if (bgmBuf && bgmBuf.duration > 0.2) {
-      const remaining = Math.max(0.2, totalSec - startOffsetSec);
-      const bgmSrcNode = ctx.createBufferSource();
-      bgmSrcNode.buffer = bgmBuf;
-      bgmSrcNode.loop = true;
-      bgmSrcNode.connect(musicGain);
-      const loopOffset = startOffsetSec % bgmBuf.duration;
-      bgmSrcNode.start(baseTime, loopOffset, remaining);
-      playedCustomBgm = true;
+  // 1. Pre-calculate scene offsets & merge consecutive scenes sharing the same uploaded song/audio
+  const sceneOffsets: number[] = [];
+  let cursor = 0;
+  for (const sc of script.scenes) {
+    sceneOffsets.push(cursor);
+    cursor += Math.max(1.5, sc.durationSec);
+  }
+
+  interface CustomAudioSpan {
+    key: string;
+    src: string;
+    backup?: string;
+    absStart: number;
+    absEnd: number;
+    buf: AudioBuffer | null;
+  }
+
+  const customSpans: CustomAudioSpan[] = [];
+  for (let sIdx = 0; sIdx < script.scenes.length; sIdx++) {
+    const sc = script.scenes[sIdx];
+    const sceneStart = sceneOffsets[sIdx];
+    const sceneDur = Math.max(1.5, sc.durationSec);
+    const sceneEnd = sceneStart + sceneDur;
+
+    for (let cIdx = 0; cIdx < sc.characters.length; cIdx++) {
+      const ch = sc.characters[cIdx];
+      const customCharAudio =
+        ch.customAudioDataUrl ||
+        resolveAssetUrlWithBackup(ch.customAudioUrl, ch.customAudioAssetId);
+      if (!customCharAudio) continue;
+
+      const backup = getAudioBackupDataUrl(ch.customAudioUrl, ch.customAudioAssetId);
+      const spanKey = ch.customAudioAssetId || ch.customAudioUrl || customCharAudio;
+      const offsetInScene = cIdx === 0 ? 0.12 : Math.min(sceneDur * 0.42, 1.8);
+      const absStart = sceneStart + offsetInScene;
+
+      const prevSpan = customSpans[customSpans.length - 1];
+      // If consecutive scenes play the exact same uploaded song/audio, extend the continuous span
+      // rather than restarting the MP3 from 0:00 on every scene cut!
+      if (
+        prevSpan &&
+        prevSpan.key === spanKey &&
+        absStart - prevSpan.absEnd < sceneDur + 0.5 &&
+        sceneStart >= prevSpan.absStart
+      ) {
+        prevSpan.absEnd = sceneEnd + 0.3;
+      } else {
+        customSpans.push({
+          key: spanKey,
+          src: customCharAudio,
+          backup,
+          absStart,
+          absEnd: sceneEnd + 0.3,
+          buf: null,
+        });
+      }
     }
   }
 
-  if (!playedCustomBgm) {
-    scheduleBackgroundMusic(ctx, musicGain, script.musicStyle, totalSec, startOffsetSec);
+  // 2. Pre-decode ALL BGM, custom character MP3s, and TTS voiceClips BEFORE reading ctx.currentTime
+  //    so slow MP3 decoding (0.5-3s) NEVER pushes baseTime into the past!
+  const customBgmSrc = resolveAssetUrlWithBackup(script.customBgmUrl, script.customBgmAssetId);
+  const bgmBackup = getAudioBackupDataUrl(script.customBgmUrl, script.customBgmAssetId);
+  const decodedCache = new Map<string, AudioBuffer | null>();
+
+  const decodeCached = async (src: string, backup?: string): Promise<AudioBuffer | null> => {
+    const cacheKey = `${src}::${backup || ''}`;
+    if (decodedCache.has(cacheKey)) return decodedCache.get(cacheKey) || null;
+    const buf = await decodeAudioDataUrl(ctx, src, backup);
+    decodedCache.set(cacheKey, buf);
+    return buf;
+  };
+
+  const clips: VideoVoiceClip[] = Array.isArray(script.voiceClips) ? script.voiceClips : [];
+  const clipBuffers: Array<AudioBuffer | null> = new Array(clips.length).fill(null);
+
+  const bgmPromise =
+    customBgmSrc && script.musicStyle !== 'none'
+      ? decodeCached(customBgmSrc, bgmBackup)
+      : Promise.resolve(null);
+
+  await Promise.all([
+    bgmPromise.then(() => undefined),
+    ...customSpans.map(async (sp) => {
+      sp.buf = await decodeCached(sp.src, sp.backup);
+    }),
+    ...clips.map(async (clip, idx) => {
+      const sc = script.scenes[clip.sceneIndex];
+      const ch = sc?.characters?.[clip.charIndex];
+      if (ch?.customAudioDataUrl || ch?.customAudioUrl || ch?.customAudioAssetId) return;
+      if (!clip.audioDataUrl) return;
+      clipBuffers[idx] = await decodeCached(clip.audioDataUrl);
+    }),
+  ]);
+
+  const bgmBuf = await bgmPromise;
+
+  // Ensure AudioContext is awake right before scheduling
+  if (ctx.state === 'suspended') {
+    await ctx.resume().catch(() => {});
   }
 
-  let cursor = 0;
+  // 3. NOW capture synchronized baseTime so playback & recorder frame 0 align cleanly!
+  const baseTime = ctx.currentTime + 0.06;
+
+  let playedCustomBgm = false;
+  if (bgmBuf && bgmBuf.duration > 0.2) {
+    const remaining = Math.max(0.2, totalSec - startOffsetSec);
+    const bgmSrcNode = ctx.createBufferSource();
+    bgmSrcNode.buffer = bgmBuf;
+    bgmSrcNode.loop = true;
+    bgmSrcNode.connect(musicGain);
+    const loopOffset = startOffsetSec % bgmBuf.duration;
+    bgmSrcNode.start(baseTime, loopOffset, remaining);
+    playedCustomBgm = true;
+  }
+
+  if (!playedCustomBgm) {
+    scheduleBackgroundMusic(ctx, musicGain, script.musicStyle, totalSec, startOffsetSec, baseTime);
+  }
 
   const duckWindows: Array<{ start: number; end: number }> = [];
 
   for (let sIdx = 0; sIdx < script.scenes.length; sIdx++) {
     const sc = script.scenes[sIdx];
-    const sceneStart = cursor;
+    const sceneStart = sceneOffsets[sIdx];
     const sceneDur = Math.max(1.5, sc.durationSec);
-    cursor += sceneDur;
 
     if (sceneStart + 0.4 >= startOffsetSec) {
       const when = baseTime + Math.max(0, sceneStart - startOffsetSec + 0.08);
@@ -524,71 +628,63 @@ export async function startVideoAudioSession(
         }
       }
     }
+  }
 
-    for (let cIdx = 0; cIdx < sc.characters.length; cIdx++) {
-      const ch = sc.characters[cIdx];
-      const customCharAudio =
-        ch.customAudioDataUrl ||
-        resolveAssetUrlWithBackup(ch.customAudioUrl, ch.customAudioAssetId);
-      if (customCharAudio) {
-        const backup = getAudioBackupDataUrl(ch.customAudioUrl, ch.customAudioAssetId);
-        const buf = await decodeAudioDataUrl(ctx, customCharAudio, backup);
-        if (buf) {
-          const offsetInScene = cIdx === 0 ? 0.2 : Math.min(sceneDur * 0.45, 2.0);
-          const absStart = sceneStart + offsetInScene;
-          if (absStart + buf.duration > startOffsetSec) {
-            const src = ctx.createBufferSource();
-            src.buffer = buf;
-            src.connect(voiceGain);
-            const delay = Math.max(0, absStart - startOffsetSec);
-            const trimStart = Math.max(0, startOffsetSec - absStart);
-            const maxPlay = Math.max(0.2, sceneDur - offsetInScene + 0.35);
-            src.start(baseTime + delay, trimStart, Math.min(buf.duration - trimStart, maxPlay));
-            duckWindows.push({
-              start: baseTime + delay,
-              end: baseTime + delay + Math.max(0.2, Math.min(buf.duration - trimStart, maxPlay)),
-            });
-          }
-        }
-      }
+  // Schedule continuous custom MP3/audio spans
+  for (const sp of customSpans) {
+    const buf = sp.buf;
+    if (!buf || buf.duration <= 0.05) continue;
+    const spanMaxEnd = Math.min(totalSec, sp.absEnd);
+    const effectiveEnd = Math.min(spanMaxEnd, sp.absStart + buf.duration);
+    if (effectiveEnd <= startOffsetSec) continue;
+
+    const delay = Math.max(0, sp.absStart - startOffsetSec);
+    const trimStart = Math.max(0, startOffsetSec - sp.absStart);
+    const playDur = Math.max(0.15, effectiveEnd - Math.max(startOffsetSec, sp.absStart));
+
+    const spanGain = ctx.createGain();
+    const tStart = baseTime + delay;
+    const tEnd = tStart + playDur;
+    spanGain.gain.setValueAtTime(1.0, tStart);
+    if (playDur > 0.35) {
+      spanGain.gain.setValueAtTime(1.0, Math.max(tStart, tEnd - 0.25));
+      spanGain.gain.linearRampToValueAtTime(0.02, tEnd);
+    }
+    spanGain.connect(voiceGain);
+
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(spanGain);
+    src.start(tStart, trimStart, Math.min(buf.duration - trimStart, playDur));
+    duckWindows.push({
+      start: tStart,
+      end: tEnd,
+    });
+  }
+
+  // Schedule synthesized TTS voice clips
+  for (let idx = 0; idx < clips.length; idx++) {
+    const clip = clips[idx];
+    const buf = clipBuffers[idx];
+    if (!buf) continue;
+    const sStart = sceneOffsets[clip.sceneIndex] ?? 0;
+    const absStart = sStart + (clip.offsetInSceneSec ?? 0.2);
+
+    if (absStart + buf.duration > startOffsetSec) {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(voiceGain);
+      const delay = Math.max(0, absStart - startOffsetSec);
+      const trimStart = Math.max(0, startOffsetSec - absStart);
+      src.start(baseTime + delay, trimStart);
+      duckWindows.push({
+        start: baseTime + delay,
+        end: baseTime + delay + Math.max(0.2, buf.duration - trimStart),
+      });
     }
   }
 
-  const clips: VideoVoiceClip[] = Array.isArray(script.voiceClips) ? script.voiceClips : [];
-  if (clips.length > 0) {
-    const sceneOffsets: number[] = [];
-    let acc = 0;
-    for (const sc of script.scenes) {
-      sceneOffsets.push(acc);
-      acc += Math.max(1.5, sc.durationSec);
-    }
-
-    for (const clip of clips) {
-      const sc = script.scenes[clip.sceneIndex];
-      const ch = sc?.characters?.[clip.charIndex];
-      if (ch?.customAudioDataUrl || ch?.customAudioUrl || ch?.customAudioAssetId) continue;
-
-      const sStart = sceneOffsets[clip.sceneIndex] ?? 0;
-      const absStart = sStart + (clip.offsetInSceneSec ?? 0.2);
-      const buf = await decodeAudioDataUrl(ctx, clip.audioDataUrl);
-      if (!buf) continue;
-
-      if (absStart + buf.duration > startOffsetSec) {
-        const src = ctx.createBufferSource();
-        src.buffer = buf;
-        src.connect(voiceGain);
-        const delay = Math.max(0, absStart - startOffsetSec);
-        const trimStart = Math.max(0, startOffsetSec - absStart);
-        src.start(baseTime + delay, trimStart);
-        duckWindows.push({
-          start: baseTime + delay,
-          end: baseTime + delay + Math.max(0.2, buf.duration - trimStart),
-        });
-      }
-    }
-  }
-
-  // Auto-duck background music whenever someone is speaking or shouting
+  // Auto-duck background music whenever someone is singing, speaking, or shouting
   for (const w of duckWindows) {
     const t0 = Math.max(ctx.currentTime, w.start - 0.08);
     const t1 = Math.max(t0 + 0.05, w.end + 0.12);

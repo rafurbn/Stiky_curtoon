@@ -45,16 +45,24 @@ async function analyzeAudioDataUrl(
 
   const job = (async (): Promise<AnalyzedClip | null> => {
     try {
+      const fetchAudioBytes = async (u: string) => {
+        const res = await fetch(u);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (
+          !u.startsWith('data:') &&
+          (ct.includes('text/html') || ct.includes('text/plain') || ct.includes('application/json'))
+        ) {
+          throw new Error(`Unexpected content-type: ${ct}`);
+        }
+        return await res.arrayBuffer();
+      };
       let arr: ArrayBuffer;
       try {
-        const res = await fetch(audioDataUrl);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        arr = await res.arrayBuffer();
+        arr = await fetchAudioBytes(audioDataUrl);
       } catch (err) {
         if (backupUrl && backupUrl !== audioDataUrl) {
-          const res2 = await fetch(backupUrl);
-          if (!res2.ok) throw err;
-          arr = await res2.arrayBuffer();
+          arr = await fetchAudioBytes(backupUrl);
         } else {
           throw err;
         }
