@@ -40,11 +40,83 @@ import { BrandingView } from './components/BrandingView';
 import { FacebookAutoView } from './components/FacebookAutoView';
 import { HistoryQueueView } from './components/HistoryQueueView';
 
+import {
+  getCharacterDisplayName,
+  normalizeScriptActors,
+  resolveCanonicalCharacterId,
+  tryResolveActorId,
+} from './lib/characterDictionary';
+import { selectActionAwareSpriteId } from './lib/hybridSpriteCatalog';
+
 type AppTab = 'video' | 'assets' | 'studio' | 'history' | 'branding' | 'automation';
 
 const SETTINGS_KEY = 'rafu_folk_settings_v2';
 const COMICS_KEY = 'rafu_folk_comics_v2';
 const LOGS_KEY = 'rafu_folk_logs_v2';
+const SCHEMA_VER_KEY = 'rafu_folk_schema_ver';
+const CURRENT_SCHEMA_VER = '3actor_png_v1';
+
+function sanitizeCachedComic(comic: ComicItem): ComicItem {
+  const starterIds = new Set(STARTER_COMICS.map((c) => c.id));
+  if (starterIds.has(comic.id)) return comic;
+  return {
+    ...comic,
+    title: normalizeScriptActors(comic.title || ''),
+    panels: (comic.panels || []).map((panel) => ({
+      ...panel,
+      captionTop: panel.captionTop ? normalizeScriptActors(panel.captionTop) : panel.captionTop,
+      characters: (panel.characters || []).map((ch) => {
+        const actorId =
+          tryResolveActorId(ch.id) ||
+          tryResolveActorId(ch.name) ||
+          resolveCanonicalCharacterId(ch.id || ch.name || 'farhan', 'farhan');
+        return {
+          ...ch,
+          id: actorId,
+          name: getCharacterDisplayName(actorId),
+          speech: normalizeScriptActors(ch.speech || ''),
+        };
+      }),
+    })),
+  };
+}
+
+function sanitizeCachedVideo(video: VideoItem): VideoItem {
+  return {
+    ...video,
+    title: normalizeScriptActors(video.title || ''),
+    hookBanner: normalizeScriptActors(video.hookBanner || ''),
+    scenes: (video.scenes || []).map((sc) => ({
+      ...sc,
+      backgroundAssetId:
+        sc.backgroundAssetId === 'field_meadow'
+          ? 'feild'
+          : sc.backgroundAssetId === 'village_road'
+            ? 'village'
+            : sc.backgroundAssetId,
+      captionTop: sc.captionTop ? normalizeScriptActors(sc.captionTop) : sc.captionTop,
+      characters: (sc.characters || []).map((ch) => {
+        const actorId =
+          tryResolveActorId(ch.spriteAssetId) ||
+          tryResolveActorId(ch.name) ||
+          resolveCanonicalCharacterId(ch.id || ch.name || 'farhan', 'farhan');
+        const upgradedSprite =
+          selectActionAwareSpriteId(
+            { ...ch, id: actorId, name: getCharacterDisplayName(actorId) },
+            sc.captionTop || ''
+          ) || ch.spriteAssetId;
+        return {
+          ...ch,
+          id: actorId,
+          name: getCharacterDisplayName(actorId),
+          kind: 'sprite_actor',
+          spriteAssetId: upgradedSprite,
+          speech: normalizeScriptActors(ch.speech || ''),
+        };
+      }),
+    })),
+  };
+}
 
 const DEFAULT_SETTINGS: AutomationSettings = {
   logoText: '@@RAFU FOLK@@',
@@ -83,13 +155,16 @@ export default function App() {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          const filtered = parsed.filter(
-            (c: ComicItem) =>
-              c &&
-              c.id &&
-              c.id !== 'starter_rafu_folk_01' &&
-              c.id !== 'starter_rafu_folk_02'
-          );
+          const starterComicIds = new Set(STARTER_COMICS.map((s) => s.id));
+          const filtered = parsed
+            .filter(
+              (c: ComicItem) =>
+                c &&
+                c.id &&
+                !starterComicIds.has(c.id) &&
+                !c.id.startsWith('starter_rafu_folk_')
+            )
+            .map((c: ComicItem) => sanitizeCachedComic(c));
           if (filtered.length > 0) {
             return [...STARTER_COMICS, ...filtered];
           }
@@ -150,6 +225,14 @@ export default function App() {
 
       if (cancelled) return;
 
+      const schemaOutdated = (() => {
+        try {
+          return localStorage.getItem(SCHEMA_VER_KEY) !== CURRENT_SCHEMA_VER;
+        } catch {
+          return false;
+        }
+      })();
+
       const serverProjects = Array.isArray(serverProjectsRes?.projects)
         ? (serverProjectsRes.projects as VideoItem[])
         : [];
@@ -161,13 +244,13 @@ export default function App() {
         'vid_stick_bathroom_rush',
         'vid_stick_money_loan',
         'vid_rain_karma',
+        'vid_farhan_cow_demo_v1',
       ]);
       [...vaultProjects, ...serverProjects].forEach((v) => {
         if (!v || !v.id) return;
-        // Replace legacy stale builtin starter copies with upgraded 3-character STARTER_VIDEOS
         if (legacyStarterIds.has(v.id) || starterIds.has(v.id)) return;
         if (!mergedMap.has(v.id)) {
-          mergedMap.set(v.id, v);
+          mergedMap.set(v.id, sanitizeCachedVideo(v));
         }
       });
       STARTER_VIDEOS.forEach((sv) => {
@@ -180,7 +263,14 @@ export default function App() {
       );
       if (mergedProjects.length > 0) {
         setVideos(mergedProjects);
-        setActiveVideoId(mergedProjects[0].id);
+        setActiveVideoId(
+          schemaOutdated && STARTER_VIDEOS[0] ? STARTER_VIDEOS[0].id : mergedProjects[0].id
+        );
+      }
+      try {
+        localStorage.setItem(SCHEMA_VER_KEY, CURRENT_SCHEMA_VER);
+      } catch {
+        // ignore
       }
 
       const serverRendered = Array.isArray(serverRenderedRes?.videos)
