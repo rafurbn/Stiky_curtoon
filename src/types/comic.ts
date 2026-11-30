@@ -7,7 +7,7 @@ export type PaperTheme =
 
 export type LayoutMode = '1-panel' | '2-panel' | '3-panel' | '4-panel';
 
-export type CharacterId = 'rafu' | 'folk' | 'boss' | 'chacha' | 'friend' | (string & {});
+export type CharacterId = 'farhan' | 'cow' | 'goat' | (string & {});
 
 export type ExpressionType =
   | 'happy'
@@ -393,6 +393,7 @@ export interface HybridAssetItem {
   rows?: number;
   frameCount?: number;
   fps?: number;
+  fileName?: string;
   createdAt?: string;
 }
 

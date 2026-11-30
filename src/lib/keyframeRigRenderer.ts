@@ -221,25 +221,15 @@ export function interpolateCharacterKeyframes(
 }
 
 function getColoredLook(id: CharacterId) {
-  switch (id) {
-    case 'rafu':
-      return { skin: '#FDBA74', shirt: '#2563EB', pants: '#1E293B', hair: '#0F172A' };
-    case 'folk':
-      return { skin: '#FED7AA', shirt: '#16A34A', pants: '#0F172A', hair: '#1E293B' };
-    case 'boss':
-      return { skin: '#FDE68A', shirt: '#334155', pants: '#0F172A', hair: '#475569' };
-    case 'chacha':
-      return { skin: '#FDBA74', shirt: '#D97706', pants: '#334155', hair: '#94A3B8' };
-    case 'friend':
-      return { skin: '#FCD5B5', shirt: '#DB2777', pants: '#1E293B', hair: '#0F172A' };
-    default: {
-      const key = String(id || '');
-      let h = 0;
-      for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
-      const shirts = ['#0284C7', '#059669', '#D97706', '#DC2626', '#7C3AED'];
-      return { skin: '#FDBA74', shirt: shirts[h % shirts.length], pants: '#1E293B', hair: '#0F172A' };
-    }
+  const key = String(id || '').toLowerCase();
+  if (key === 'cow' || key.startsWith('cow_')) {
+    return { skin: '#FEF3C7', shirt: '#78350F', pants: '#451A03', hair: '#451A03' };
   }
+  if (key === 'goat' || key.startsWith('goat_')) {
+    return { skin: '#F1F5F9', shirt: '#475569', pants: '#334155', hair: '#334155' };
+  }
+  // Farhan (plus silent legacy compatibility)
+  return { skin: '#FDBA74', shirt: '#2563EB', pants: '#1E293B', hair: '#0F172A' };
 }
 
 function drawHeldPropAtHand(
@@ -414,6 +404,14 @@ export function drawSpriteSheetActor(
     Math.abs(pose.leftLeg.hip) > 12;
   const actuallyMoving = pose.isMoving || actionIndicatesMotion;
 
+  const isSpeaking =
+    (char.speech || '').trim().length > 0 ||
+    actionStr.includes('talk') ||
+    actionStr.includes('bleat') ||
+    actionStr.includes('moo') ||
+    actionStr.includes('কথা') ||
+    actionStr.includes('ডাক');
+
   // Pick sprite frame smoothly across ALL available frames (including row 1 & row 2 in 4x2 8-frame sheets)
   let frameIdx = 0;
   if (isMultiFrameSheet) {
@@ -424,10 +422,11 @@ export function drawSpriteSheetActor(
           ? Math.max(7, fps)
           : Math.max(6, Math.min(8, fps));
     frameIdx = Math.floor(globalT * activeFps) % frameCount;
-  } else if (isChargeOrAttack && frameCount >= 4 && tNorm > 0.35 && tNorm < 0.72) {
+  } else if (isChargeOrAttack && frameCount >= 4) {
+    const chargeCycle = [2, 3];
     frameIdx =
-      typeof pose.spriteFrame === 'number' && Number.isFinite(pose.spriteFrame)
-        ? Math.abs(Math.floor(pose.spriteFrame)) % frameCount
+      tNorm > 0.25 && tNorm < 0.82
+        ? chargeCycle[Math.floor(globalT * (fps + 2)) % chargeCycle.length]
         : frameCount - 1;
   } else if (actuallyMoving && frameCount > 1) {
     const moveFps = isRunOrFlee || isChargeOrAttack ? Math.max(8, fps + 2) : fps;
@@ -441,8 +440,10 @@ export function drawSpriteSheetActor(
     }
   } else if (typeof pose.spriteFrame === 'number' && Number.isFinite(pose.spriteFrame)) {
     frameIdx = Math.abs(Math.floor(pose.spriteFrame)) % frameCount;
+  } else if (isSpeaking && frameCount >= 2) {
+    frameIdx = Math.floor(globalT * 5) % Math.min(2, frameCount);
   } else {
-    frameIdx = Math.floor(globalT * Math.min(3.5, fps)) % Math.min(2, frameCount);
+    frameIdx = Math.floor(globalT * Math.min(2.8, fps)) % Math.min(2, frameCount);
   }
 
   let drawW = 240 * totalScale;
@@ -452,13 +453,18 @@ export function drawSpriteSheetActor(
     const cellH = img.naturalHeight / rows;
     if (cellW > 0 && cellH > 0) {
       const aspect = cellW / cellH;
-      const targetH = (rows >= 2 ? 256 : 216) * totalScale;
-      drawW = Math.min(360 * totalScale, Math.max(150 * totalScale, targetH * aspect));
+      const charKey = `${char.id || ''} ${char.name || ''} ${asset?.id || ''}`.toLowerCase();
+      const isGoatActor = charKey.includes('goat') || charKey.includes('ছাগল');
+      const isCowActor = charKey.includes('cow') || charKey.includes('গরু');
+      const baseTargetH = isGoatActor ? 195 : isCowActor ? 235 : aspect < 0.7 ? 265 : 240;
+      const targetH = baseTargetH * totalScale;
+      const minW = aspect < 0.7 ? 78 * totalScale : 140 * totalScale;
+      drawW = Math.min(360 * totalScale, Math.max(minW, targetH * aspect));
       drawH = drawW / aspect;
     }
   }
 
-  const isFlyingBird = asset?.id === 'crow' || actionStr.includes('fly');
+  const isFlyingBird = actionStr.includes('fly');
   const metrics = getSpriteSheetMetrics(img);
   let footBottomRatio = rows >= 2 ? 0.89 : 0.94;
   if (isFlyingBird) {
@@ -1000,22 +1006,41 @@ export function drawSceneVisualEffects(
         ctx.stroke();
       }
     } else if (fx.type === 'tickle_sparks') {
-      ctx.strokeStyle = isStick ? '#111827' : '#F59E0B';
-      ctx.lineWidth = 3;
-      for (let i = 0; i < 6; i++) {
-        const ang = (i / 6) * Math.PI * 2 + p * 4;
-        const r1 = 22 + p * 18;
-        const r2 = 38 + p * 26;
-        ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
-        ctx.lineTo(cx + Math.cos(ang) * r2, cy + Math.sin(ang) * r2);
-        ctx.stroke();
-      }
-      if (fx.text) {
-        ctx.fillStyle = isStick ? '#111827' : '#FACC15';
-        ctx.font = '700 20px "Hind Siliguri", sans-serif';
+      const isMusicalNotes = Boolean(fx.text && /[♪♫🎵🎶]/.test(fx.text));
+      if (isMusicalNotes) {
+        const floatY = -p * 42;
+        const swayX = Math.sin(p * Math.PI * 2.5) * 14;
         ctx.textAlign = 'center';
-        ctx.fillText(fx.text, cx, cy - 46 - p * 16);
+        ctx.textBaseline = 'middle';
+        ctx.font = '800 30px "Plus Jakarta Sans", sans-serif';
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = '#0F172A';
+        ctx.fillStyle = isStick ? '#111827' : '#FACC15';
+        ctx.strokeText('♪', cx - 26 + swayX, cy - 24 + floatY);
+        ctx.fillText('♪', cx - 26 + swayX, cy - 24 + floatY);
+
+        ctx.font = '800 26px "Plus Jakarta Sans", sans-serif';
+        ctx.fillStyle = isStick ? '#111827' : '#38BDF8';
+        ctx.strokeText('♫', cx + 32 - swayX * 0.8, cy - 48 + floatY * 1.25);
+        ctx.fillText('♫', cx + 32 - swayX * 0.8, cy - 48 + floatY * 1.25);
+      } else {
+        ctx.strokeStyle = isStick ? '#111827' : '#F59E0B';
+        ctx.lineWidth = 3;
+        for (let i = 0; i < 6; i++) {
+          const ang = (i / 6) * Math.PI * 2 + p * 4;
+          const r1 = 22 + p * 18;
+          const r2 = 38 + p * 26;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+          ctx.lineTo(cx + Math.cos(ang) * r2, cy + Math.sin(ang) * r2);
+          ctx.stroke();
+        }
+        if (fx.text) {
+          ctx.fillStyle = isStick ? '#111827' : '#FACC15';
+          ctx.font = '700 20px "Hind Siliguri", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(fx.text, cx, cy - 46 - p * 16);
+        }
       }
     } else if (fx.type === 'dust_puff') {
       ctx.fillStyle = isStick ? '#E2E8F0' : 'rgba(255,255,255,0.85)';

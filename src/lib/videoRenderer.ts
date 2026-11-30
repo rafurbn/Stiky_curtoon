@@ -927,10 +927,18 @@ function drawHybridBackgroundImage(
     return;
   }
 
-  // Seamless alternating mirror-tiled horizontal scroll so any scene/sky/field pans smoothly with zero seams
+  // Keep upper sky & single sun stationary so mirror-tiling NEVER duplicates the sun!
+  drawImageFittedToFrame(ctx, img, w, h, groundY);
+
+  const skyCutoffY = Math.round(groundY * 0.36);
   const period = w * 2;
   let shift = parallaxOffsetPx % period;
   if (shift < 0) shift += period;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, skyCutoffY, w, h - skyCutoffY);
+  ctx.clip();
 
   for (let tileIdx = -2; tileIdx <= 2; tileIdx++) {
     const tileX = tileIdx * w + shift;
@@ -947,6 +955,7 @@ function drawHybridBackgroundImage(
     }
     ctx.restore();
   }
+  ctx.restore();
 }
 
 function computeSceneParallaxOffsetPx(
@@ -1064,18 +1073,14 @@ function drawColoredCartoonBackground(
 }
 
 function getCharacterAppearance(id: CharacterId) {
-  switch (id) {
-    case 'rafu':
-      return { skin: '#FDBA74', shirt: '#2563EB', pants: '#1E293B' };
-    case 'folk':
-      return { skin: '#FED7AA', shirt: '#16A34A', pants: '#0F172A' };
-    case 'boss':
-      return { skin: '#FDE68A', shirt: '#334155', pants: '#0F172A' };
-    case 'chacha':
-      return { skin: '#FDBA74', shirt: '#D97706', pants: '#334155' };
-    default:
-      return { skin: '#FCD5B5', shirt: '#DB2777', pants: '#1E293B' };
+  const key = String(id || '').toLowerCase();
+  if (key === 'cow' || key.startsWith('cow_')) {
+    return { skin: '#FEF3C7', shirt: '#78350F', pants: '#451A03' };
   }
+  if (key === 'goat' || key.startsWith('goat_')) {
+    return { skin: '#F1F5F9', shirt: '#475569', pants: '#334155' };
+  }
+  return { skin: '#FDBA74', shirt: '#2563EB', pants: '#1E293B' };
 }
 
 function drawColoredCartoonCharacter(
@@ -1158,13 +1163,14 @@ export function renderVideoFrame(
   let shakeX = 0;
   let shakeY = 0;
 
+  const hasDualStage = scene.characters.length >= 2;
   if (scene.camera === 'zoom_left') {
-    camScale = 1.18;
-    camFocusX = w * 0.3;
+    camScale = hasDualStage ? 1.09 : 1.18;
+    camFocusX = hasDualStage ? w * 0.44 : w * 0.3;
     camFocusY = h * 0.56;
   } else if (scene.camera === 'zoom_right') {
-    camScale = 1.18;
-    camFocusX = w * 0.7;
+    camScale = hasDualStage ? 1.09 : 1.18;
+    camFocusX = hasDualStage ? w * 0.56 : w * 0.7;
     camFocusY = h * 0.56;
   } else if (scene.camera === 'zoom_center') {
     camScale = 1.14;
@@ -1417,20 +1423,21 @@ export function renderVideoFrame(
     ctx.restore();
   }
 
-  // Watermark / Brand stamp
-  const brandText = (branding.logoText || '@@RAFU FOLK@@').trim();
+  // Watermark / Brand stamp (clean subtle right corner stamp away from characters' feet)
+  const rawBrandText = (branding.logoText || 'RAFU FOLK').trim();
+  const brandText = rawBrandText === '@@RAFU FOLK@@' ? 'RAFU FOLK' : rawBrandText;
   if (brandText) {
     ctx.save();
-    ctx.globalAlpha = Math.max(0.2, Math.min(0.95, branding.logoOpacity ?? 0.45));
-    ctx.font = '700 22px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
+    ctx.globalAlpha = Math.max(0.18, Math.min(0.65, (branding.logoOpacity ?? 0.45) * 0.8));
+    ctx.font = '700 17px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'right';
     ctx.fillStyle = isStick ? '#64748B' : '#FFFFFF';
     if (!isStick) {
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.65)';
-      ctx.lineWidth = 4;
-      ctx.strokeText(brandText, w / 2, groundY + 46);
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+      ctx.lineWidth = 3;
+      ctx.strokeText(brandText, w - 26, groundY + 34);
     }
-    ctx.fillText(brandText, w / 2, groundY + 46);
+    ctx.fillText(brandText, w - 26, groundY + 34);
     ctx.restore();
   }
 
@@ -1545,22 +1552,52 @@ export async function recordVideoFromScript(
 
   recorder.start(250);
   const startTimeMs = performance.now();
+  const videoTrack = canvasStream.getVideoTracks()[0] as
+    | (MediaStreamTrack & { requestFrame?: () => void })
+    | undefined;
 
   await new Promise<void>((resolve) => {
-    const tick = () => {
-      const elapsedSec = (performance.now() - startTimeMs) / 1000;
+    let finished = false;
+    let rafId = 0;
+    let timerId = 0;
+    let lastDrawMs = -100;
+
+    const cleanup = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      if (timerId) window.clearInterval(timerId);
+    };
+
+    const pumpFrame = () => {
+      if (finished) return;
+      const now = performance.now();
+      const elapsedSec = (now - startTimeMs) / 1000;
       if (elapsedSec >= totalSec) {
+        finished = true;
+        cleanup();
         renderVideoFrame(ctx, script, branding, totalSec - 0.01);
+        videoTrack?.requestFrame?.();
         onProgress?.(82, 'MP4 ফরম্যাটে প্রসেস হচ্ছে...');
         resolve();
         return;
       }
+      if (now - lastDrawMs < 24) return;
+      lastDrawMs = now;
       renderVideoFrame(ctx, script, branding, elapsedSec);
+      videoTrack?.requestFrame?.();
       const pct = Math.min(80, Math.round((elapsedSec / totalSec) * 80));
       onProgress?.(pct, 'ভিডিও ফ্রেম রেকর্ড হচ্ছে...');
-      requestAnimationFrame(tick);
     };
-    requestAnimationFrame(tick);
+
+    const rafLoop = () => {
+      pumpFrame();
+      if (!finished) {
+        rafId = requestAnimationFrame(rafLoop);
+      }
+    };
+
+    // Dual pump (rAF + 33ms interval) guarantees frames never freeze even if tab throttles rAF
+    timerId = window.setInterval(pumpFrame, 33);
+    rafId = requestAnimationFrame(rafLoop);
   });
 
   recorder.stop();

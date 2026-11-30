@@ -137,8 +137,8 @@ export function StudioView({
         moodFx: 'none',
         characters: [
           {
-            id: 'rafu',
-            name: 'রাফু',
+            id: 'farhan',
+            name: 'ফারহান',
             side: 'left',
             expression: 'deadpan',
             pose: 'standing',

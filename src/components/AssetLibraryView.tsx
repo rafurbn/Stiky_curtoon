@@ -453,11 +453,11 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
                 }}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
               >
-                <option value="sprite_actor">প্রাণী / গাড়ি (স্প্রাইট অ্যাক্টর)</option>
+                <option value="sprite_actor">অ্যাক্টর স্প্রাইট (গরু / ছাগল / ফারহান)</option>
                 <option value="background">দৃশ্য / ব্যাকগ্রাউন্ড (৭২০x১২৮০)</option>
                 <option value="audio_song">গান / ভোকাল (MP3/WAV)</option>
                 <option value="audio_bgm">ব্যাকগ্রাউন্ড মিউজিক (BGM)</option>
-                <option value="audio_sfx">সাউন্ড ইফেক্ট (হাম্বা/হালুম/দৌড়)</option>
+                <option value="audio_sfx">সাউন্ড ইফেক্ট (হাম্বা/মে-এ্যা/দৌড়)</option>
               </select>
             </div>
 
@@ -469,8 +469,8 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
                 onChange={(e) => setUploadName(e.target.value)}
                 placeholder={
                   isUploadingAudio
-                    ? 'যেমন: গুরু উপায় বল না (গান)'
-                    : 'যেমন: লাফানো খরগোশ বা নৌকা'
+                    ? 'যেমন: ফারহানের মজার গান'
+                    : 'যেমন: ফারহান নাচছে বা ছাগল লাফাচ্ছে'
                 }
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900"
               />
@@ -487,8 +487,8 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
               onChange={(e) => setUploadKeywords(e.target.value)}
               placeholder={
                 isUploadingAudio
-                  ? 'যেমন: গান, গুরু উপায় বল না, বাউল, রাফু গান'
-                  : 'যেমন: গরু ঘাস খাচ্ছে, গরু রাগান্বিত, হাম্বা, তাড়া করছে'
+                  ? 'যেমন: গান, ফারহান গান, গরু, ছাগল'
+                  : 'যেমন: গরু, ছাগল, ফারহান, cow, goat, farhan'
               }
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900"
             />
@@ -632,7 +632,7 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
                   }
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
                 >
-                  <option value="sprite_actor">৪-ফ্রেম স্প্রাইট অ্যাক্টর (প্রাণী/গাড়ি)</option>
+                  <option value="sprite_actor">৪-ফ্রেম স্প্রাইট অ্যাক্টর (গরু / ছাগল / ফারহান)</option>
                   <option value="background">৭২০x১২৮০ কার্টুন ব্যাকগ্রাউন্ড</option>
                 </select>
               </div>
@@ -644,7 +644,7 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
                   type="text"
                   value={aiName}
                   onChange={(e) => setAiName(e.target.value)}
-                  placeholder="যেমন: দুষ্টু বানর / রেলস্টেশন"
+                  placeholder="যেমন: ছাগল নাচছে / গ্রামের বাজার"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900"
                 />
               </div>
@@ -658,7 +658,7 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
                 type="text"
                 value={aiPrompt}
                 onChange={(e) => setAiPrompt(e.target.value)}
-                placeholder="যেমন: একটি মজার বানর কলা হাতে দৌড়াচ্ছে, অথবা বাংলাদেশের গ্রামের রেলস্টেশন"
+                placeholder="যেমন: ফারহান ছাতা হাতে হাঁটছে, অথবা গরু ও ছাগলের জন্য সবুজ গ্রামের মাঠ"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-xs text-slate-900"
               />
             </div>

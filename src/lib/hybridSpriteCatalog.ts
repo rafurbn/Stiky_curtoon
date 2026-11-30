@@ -1,7 +1,29 @@
 import type { HybridAssetItem, VideoCharacterState, VideoScript } from '../types/comic';
-import { loadCustomAssetsFromVault } from './videoStorage';
+import {
+  resolveCanonicalCharacterId,
+  tryResolveActorId,
+} from './characterDictionary';
+import { loadCustomAssetsFromVault, saveCustomAssetToVault } from './videoStorage';
 
 export const BUILTIN_HYBRID_ASSETS: HybridAssetItem[] = [
+  {
+    id: 'feild',
+    name: 'সবুজ মাঠ ও গাছপালা (PNG ব্যাকগ্রাউন্ড)',
+    keywords: ['মাঠ', 'ঘাস', 'খামার', 'চারণভূমি', 'field', 'feild', 'meadow', 'pasture', 'grass'],
+    category: 'background',
+    format: 'png',
+    source: 'builtin',
+    url: '/assets/backgrounds/feild.png',
+  },
+  {
+    id: 'village',
+    name: 'বাংলাদেশের গ্রাম ও কুঁড়েঘর (PNG ব্যাকগ্রাউন্ড)',
+    keywords: ['গ্রাম', 'রাস্তা', 'কুঁড়েঘর', 'বাড়ি', 'মেঠোপথ', 'village', 'rural', 'road'],
+    category: 'background',
+    format: 'png',
+    source: 'builtin',
+    url: '/assets/backgrounds/village.png',
+  },
   {
     id: 'clear_day_sky',
     name: 'পরিষ্কার আকাশ ও মাঠ',
@@ -56,213 +78,229 @@ export const BUILTIN_HYBRID_ASSETS: HybridAssetItem[] = [
     source: 'builtin',
     url: '/assets/backgrounds/tea_stall_day.svg',
   },
+  // === COW (গরু) 8-Frame PNG Sprite Sheets ===
   {
-    id: 'cow_grass_eating',
-    name: 'গরু ঘাস খাচ্ছে (৮-ফ্রেম স্প্রাইট)',
-    keywords: ['গরু', 'গুরু', 'গাভী', 'ঘাস', 'খাচ্ছে', 'চরে', 'সবুজ মাঠ', 'শান্ত গরু', 'cow', 'cow grass eating', 'grazing', 'eat grass', 'idle'],
+    id: 'cow_eating',
+    name: 'গরু ঘাস খাচ্ছে (৮-ফ্রেম PNG)',
+    keywords: ['গরু', 'গুরু', 'গাভী', 'ঘাস', 'খাচ্ছে', 'চরে', 'শান্ত গরু', 'cow', 'cow eating', 'grazing', 'eat', 'idle'],
     category: 'sprite_actor',
-    format: 'svg_spritesheet',
+    format: 'png_spritesheet',
     source: 'builtin',
-    url: '/assets/actors/cow_grass_eating.svg',
+    url: '/assets/actors/cow_eating.png',
     cols: 4,
     rows: 2,
     frameCount: 8,
     fps: 7,
   },
   {
-    id: 'cow_mooing',
-    name: 'গরু ডাকছে / হাম্বা (৮-ফ্রেম স্প্রাইট)',
-    keywords: ['গরু ডাকছে', 'হাম্বা', 'হাম্বাআ', 'গরু কথা', 'ডাক', 'গরু', 'গুরু', 'cow mooing', 'moo', 'talking cow', 'speaking'],
+    id: 'cow_walk',
+    name: 'গরু হাঁটছে (৮-ফ্রেম PNG)',
+    keywords: ['গরু হাঁটা', 'গরু আসছে', 'গরু', 'গুরু', 'cow', 'cow walk', 'walk', 'walking'],
     category: 'sprite_actor',
-    format: 'svg_spritesheet',
+    format: 'png_spritesheet',
     source: 'builtin',
-    url: '/assets/actors/cow_mooing.svg',
+    url: '/assets/actors/cow_walk.png',
     cols: 4,
     rows: 2,
     frameCount: 8,
     fps: 8,
   },
   {
-    id: 'cow_attacking',
-    name: 'গরু তাড়া ও আক্রমণ (৮-ফ্রেম স্প্রাইট)',
-    keywords: ['গরু তাড়া', 'গরু আক্রমণ', 'গুতো', 'গুঁতো', 'তেড়ে', 'রাগান্বিত গরু', 'ধাক্কা', 'গরু', 'গুরু', 'cow attacking', 'charge', 'attack', 'butt', 'angry cow', 'chasing'],
+    id: 'cow_talking_mooing',
+    name: 'গরু ডাকছে / কথা বলছে (৮-ফ্রেম PNG)',
+    keywords: ['গরু ডাকছে', 'হাম্বা', 'হাম্বাআ', 'গরু কথা', 'ডাক', 'গরু', 'গুরু', 'cow', 'cow mooing', 'moo', 'talk', 'speaking'],
     category: 'sprite_actor',
-    format: 'svg_spritesheet',
+    format: 'png_spritesheet',
     source: 'builtin',
-    url: '/assets/actors/cow_attacking.svg',
+    url: '/assets/actors/cow_talking_mooing.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 8,
+  },
+  {
+    id: 'cow_angry',
+    name: 'গরু রেগে গেছে (৮-ফ্রেম PNG)',
+    keywords: ['রাগান্বিত গরু', 'গরু রাগ', 'গুঁতো', 'তেড়ে', 'গরু', 'cow', 'cow angry', 'angry', 'mad'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/cow_angry.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 8,
+  },
+  {
+    id: 'cow_run',
+    name: 'গরু দৌড়াচ্ছে / তাড়া করছে (৮-ফ্রেম PNG)',
+    keywords: ['গরু দৌড়', 'গরু তাড়া', 'গরু আক্রমণ', 'দৌড়ানি', 'তাড়া', 'গরু', 'cow', 'cow run', 'run', 'chase', 'attack'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/cow_run.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 10,
+  },
+  {
+    id: 'cow_sit_lie_down',
+    name: 'গরু বসে / শুয়ে আছে (৮-ফ্রেম PNG)',
+    keywords: ['গরু বসা', 'গরু শুয়ে', 'বিশ্রাম', 'ঘুম', 'গরু', 'cow', 'cow sit', 'sit', 'lie', 'rest', 'sleep'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/cow_sit_lie_down.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 6,
+  },
+  // === GOAT (ছাগল) 8-Frame PNG Sprite Sheets ===
+  {
+    id: 'goat_eating',
+    name: 'ছাগল ঘাস খাচ্ছে (৮-ফ্রেম PNG)',
+    keywords: ['ছাগল খাচ্ছে', 'ছাগল ঘাস', 'ছাগল', 'খাসি', 'goat', 'goat eating', 'eat', 'grazing'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/goat_eating.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 7,
+  },
+  {
+    id: 'goat_walk',
+    name: 'ছাগল হাঁটছে (৮-ফ্রেম PNG)',
+    keywords: ['ছাগল হাঁটা', 'ছাগল', 'খাসি', 'বকরি', 'goat', 'goat walk', 'walk', 'idle'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/goat_walk.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 8,
+  },
+  {
+    id: 'goat_talking',
+    name: 'ছাগল ডাকছে / কথা বলছে (৮-ফ্রেম PNG)',
+    keywords: ['ছাগল কথা', 'মে-এ্যা', 'ডাক', 'ছাগল', 'goat', 'goat talking', 'talk', 'bleat'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/goat_talking.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 8,
+  },
+  {
+    id: 'goat_angry',
+    name: 'ছাগল রেগে গেছে (৮-ফ্রেম PNG)',
+    keywords: ['ছাগল রাগ', 'গুঁতো', 'ছাগল', 'goat', 'goat angry', 'angry', 'mad'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/goat_angry.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 8,
+  },
+  {
+    id: 'goat_run',
+    name: 'ছাগল দৌড়াচ্ছে / তাড়া করছে (৮-ফ্রেম PNG)',
+    keywords: ['ছাগল দৌড়', 'ছাগল পালাচ্ছে', 'ছাগল তাড়া', 'ছাগল', 'goat', 'goat run', 'run', 'chase', 'flee'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/goat_run.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 10,
+  },
+  {
+    id: 'goat_scared',
+    name: 'ছাগল ভয় পেয়েছে (৮-ফ্রেম PNG)',
+    keywords: ['ছাগল ভয়', 'চমকে', 'ছাগল', 'goat', 'goat scared', 'scared', 'shocked'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/goat_scared.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 8,
+  },
+  {
+    id: 'goat_sit_lie_down',
+    name: 'ছাগল বসে / শুয়ে আছে (৮-ফ্রেম PNG)',
+    keywords: ['ছাগল বসা', 'ছাগল শুয়ে', 'বিশ্রাম', 'ছাগল', 'goat', 'goat sit', 'sit', 'lie', 'rest'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/goat_sit_lie_down.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 6,
+  },
+  // === FARHAN (ফারহান) 8-Frame PNG Sprite Sheets ===
+  {
+    id: 'farhan_walk',
+    name: 'ফারহান হাঁটছে ও কথা বলছে (৮-ফ্রেম PNG)',
+    keywords: ['ফারহান', 'ফারহান ভাই', 'ছেলে', 'হাঁটা', 'কথা', 'গান', 'farhan', 'farhan walk', 'walk', 'talk', 'boy'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/farhan_walk.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 8,
+  },
+  {
+    id: 'farhan_run',
+    name: 'ফারহান দৌড়াচ্ছে / পালাচ্ছে (৮-ফ্রেম PNG)',
+    keywords: ['ফারহান দৌড়', 'ফারহান পালাচ্ছে', 'পালা', 'দৌড়ে', 'ভাগ', 'ফারহান', 'farhan', 'farhan run', 'run', 'flee', 'escape'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/farhan_run.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 10,
+  },
+  {
+    id: 'farhan_jump',
+    name: 'ফারহান লাফ দিচ্ছে / পড়ে যাচ্ছে (৮-ফ্রেম PNG)',
+    keywords: ['ফারহান লাফ', 'পড়ে', 'লাফ', 'ফারহান', 'farhan', 'farhan jump', 'jump', 'fall', 'trip'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/farhan_jump.png',
     cols: 4,
     rows: 2,
     frameCount: 8,
     fps: 9,
   },
   {
-    id: 'tiger_walk_roar',
-    name: 'বাঘ হাঁটছে ও গর্জন (৮-ফ্রেম স্প্রাইট)',
-    keywords: ['বাঘ', 'রয়েল বেঙ্গল', 'বাঘ মামা', 'হালুম', 'গর্জন', 'হাঁটছে', 'জঙ্গল', 'বন', 'tiger', 'tiger walk roar', 'roar', 'walk', 'jungle'],
+    id: 'farhan_scared_surprised',
+    name: 'ফারহান ভয় / অবাক হয়েছে (৮-ফ্রেম PNG)',
+    keywords: ['ভয়', 'চমকে', 'অবাক', 'আতঙ্ক', 'কান্না', 'ফারহান ভয়', 'ফারহান', 'farhan', 'farhan scared', 'scared', 'surprised', 'shocked'],
     category: 'sprite_actor',
-    format: 'svg_spritesheet',
+    format: 'png_spritesheet',
     source: 'builtin',
-    url: '/assets/actors/tiger_walk_roar.svg',
+    url: '/assets/actors/farhan_scared_surprised.png',
     cols: 4,
     rows: 2,
     frameCount: 8,
     fps: 8,
-  },
-  {
-    id: 'tiger_run_attack',
-    name: 'বাঘ দৌড় ও ঝাঁপ (৮-ফ্রেম স্প্রাইট)',
-    keywords: ['বাঘ দৌড়', 'বাঘ তাড়া', 'বাঘ আক্রমণ', 'ঝাঁপ', 'শিকার', 'ভয়ানক বাঘ', 'বাঘ', 'tiger run attack', 'tiger run', 'tiger attack', 'chase', 'pounce', 'running tiger'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/tiger_run_attack.svg',
-    cols: 4,
-    rows: 2,
-    frameCount: 8,
-    fps: 10,
-  },
-  {
-    id: 'rafu_walk_talk',
-    name: 'রাফু হাঁটা ও কথা বলা (৮-ফ্রেম স্প্রাইট)',
-    keywords: ['রাফু', 'রফু', 'রফু ভাই', 'ছেলে', 'হাঁটা', 'কথা', 'বন্ধু', 'rafu', 'rofu', 'rafu walk talk', 'walk', 'talk', 'boy'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/rafu_walk_talk.svg',
-    cols: 4,
-    rows: 2,
-    frameCount: 8,
-    fps: 8,
-  },
-  {
-    id: 'rafu_running_away',
-    name: 'রাফু ভয়ে দৌড়ে পালাচ্ছে (৮-ফ্রেম স্প্রাইট)',
-    keywords: ['রাফু পালাচ্ছে', 'রফু পালাচ্ছে', 'রাফু দৌড়', 'রফু দৌড়', 'পালা', 'দৌড়ে', 'ভাগ', 'রাফু', 'রফু', 'rafu running away', 'running away', 'flee', 'escape', 'run'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/rafu_running_away.svg',
-    cols: 4,
-    rows: 2,
-    frameCount: 8,
-    fps: 10,
-  },
-  {
-    id: 'rafu_scared',
-    name: 'রাফু / ছেলে ভয় পেয়েছে (৮-ফ্রেম স্প্রাইট)',
-    keywords: ['ভয়', 'চমকে', 'আতঙ্ক', 'কান্না', 'ভীত', 'ছেলে ভয়', 'রাফু ভয়', 'রফু ভয়', 'rafu scared', 'boy scared', 'scared', 'shocked', 'afraid', 'panicked', 'crying', 'rafu'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/rafu_scared.svg',
-    cols: 4,
-    rows: 2,
-    frameCount: 8,
-    fps: 8,
-  },
-  {
-    id: 'dog',
-    name: 'রাস্তার কুকুর (৪-ফ্রেম স্প্রাইট)',
-    keywords: ['কুকুর', 'কুকুরের তাড়া', 'ঘেউ', 'পাগলা কুকুর', 'dog', 'puppy'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/dog.svg',
-    cols: 4,
-    rows: 1,
-    frameCount: 4,
-    fps: 8,
-  },
-  {
-    id: 'goat',
-    name: 'ছাগল (৪-ফ্রেম স্প্রাইট)',
-    keywords: ['ছাগল', 'খাসি', 'গুতো', 'goat'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/goat.svg',
-    cols: 4,
-    rows: 1,
-    frameCount: 4,
-    fps: 7,
-  },
-  {
-    id: 'rickshaw',
-    name: 'রিকশা (৪-ফ্রেম স্প্রাইট)',
-    keywords: ['রিকশা', 'রিক্সা', 'ভ্যান', 'গাড়ি', 'rickshaw'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/rickshaw.svg',
-    cols: 4,
-    rows: 1,
-    frameCount: 4,
-    fps: 8,
-  },
-  {
-    id: 'auto_cng',
-    name: 'সিএনজি অটোরিকশা (৪-ফ্রেম স্প্রাইট)',
-    keywords: ['সিএনজি', 'অটো', 'টেম্পু', 'cng', 'auto'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/auto_cng.svg',
-    cols: 4,
-    rows: 1,
-    frameCount: 4,
-    fps: 8,
-  },
-  {
-    id: 'crow',
-    name: 'কাক / পাখি (৪-ফ্রেম স্প্রাইট)',
-    keywords: ['কাক', 'পাখি', 'উড়ে', 'crow', 'bird'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/crow.svg',
-    cols: 4,
-    rows: 1,
-    frameCount: 4,
-    fps: 8,
-  },
-  {
-    id: 'cat',
-    name: 'বিড়াল (৪-ফ্রেম স্প্রাইট)',
-    keywords: ['বিড়াল', 'মিনি', 'মিউ', 'cat', 'kitty'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/cat.svg',
-    cols: 4,
-    rows: 1,
-    frameCount: 4,
-    fps: 7,
-  },
-  {
-    id: 'cow',
-    name: 'দেশি গরু পুরনো (৪-ফ্রেম স্প্রাইট)',
-    keywords: ['গরু পুরনো', 'cow legacy'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/cow.svg',
-    cols: 4,
-    rows: 1,
-    frameCount: 4,
-    fps: 6,
-  },
-  {
-    id: 'tiger',
-    name: 'রয়েল বেঙ্গল বাঘ পুরনো (৪-ফ্রেম স্প্রাইট)',
-    keywords: ['বাঘ পুরনো', 'tiger legacy'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/tiger.svg',
-    cols: 4,
-    rows: 1,
-    frameCount: 4,
-    fps: 7,
   },
 ];
 
@@ -284,9 +322,54 @@ export function isAudioAssetCategory(cat?: HybridAssetItem['category']): boolean
   return cat === 'audio_song' || cat === 'audio_bgm' || cat === 'audio_sfx';
 }
 
+function registerAssetBackupKeys(asset: HybridAssetItem, dataUrl: string) {
+  if (!dataUrl) return;
+  fallbackDataUrlByAssetUrl.set(asset.id, dataUrl);
+  if (asset.url) {
+    fallbackDataUrlByAssetUrl.set(asset.url, dataUrl);
+    try {
+      const decodedUrl = decodeURIComponent(asset.url);
+      fallbackDataUrlByAssetUrl.set(decodedUrl, dataUrl);
+      const base = decodedUrl.split('/').pop() || '';
+      if (base) {
+        fallbackDataUrlByAssetUrl.set(base, dataUrl);
+        fallbackDataUrlByAssetUrl.set(base.replace(/\.[^.]+$/, ''), dataUrl);
+      }
+    } catch {
+      // ignore malformed uri
+    }
+  }
+  if (asset.fileName) {
+    fallbackDataUrlByAssetUrl.set(`/api/assets/file/${asset.fileName}`, dataUrl);
+    fallbackDataUrlByAssetUrl.set(asset.fileName, dataUrl);
+  }
+}
+
+export async function saveUploadedAssetLocally(
+  asset: HybridAssetItem,
+  dataUrl: string
+): Promise<void> {
+  if (dataUrl) {
+    registerAssetBackupKeys(asset, dataUrl);
+  }
+  const byId = new Map<string, HybridAssetItem>();
+  for (const item of cachedCatalog) byId.set(item.id, item);
+  byId.set(asset.id, { ...asset, url: asset.url || dataUrl });
+  cachedCatalog = Array.from(byId.values());
+  if (dataUrl) {
+    await saveCustomAssetToVault(asset, dataUrl).catch(() => {});
+  }
+}
+
 export function resolveAssetUrlWithBackup(url?: string, assetId?: string): string | undefined {
+  if (url && url.startsWith('data:')) {
+    return url;
+  }
   if (assetId && fallbackDataUrlByAssetUrl.has(assetId)) {
     const byId = fallbackDataUrlByAssetUrl.get(assetId);
+    const inCatalog = findAssetByIdOrTheme(assetId);
+    // If catalog already resolved to IndexedDB dataUrl (server disk missing), return it directly
+    if (inCatalog?.url?.startsWith('data:')) return inCatalog.url;
     if (url && !url.startsWith('data:')) return url;
     if (byId) return byId;
   }
@@ -304,8 +387,26 @@ export function getAudioBackupDataUrl(url?: string, assetId?: string): string | 
   if (assetId && fallbackDataUrlByAssetUrl.has(assetId)) {
     return fallbackDataUrlByAssetUrl.get(assetId);
   }
-  if (url && fallbackDataUrlByAssetUrl.has(url)) {
-    return fallbackDataUrlByAssetUrl.get(url);
+  if (url) {
+    if (fallbackDataUrlByAssetUrl.has(url)) {
+      return fallbackDataUrlByAssetUrl.get(url);
+    }
+    try {
+      const decoded = decodeURIComponent(url);
+      if (fallbackDataUrlByAssetUrl.has(decoded)) {
+        return fallbackDataUrlByAssetUrl.get(decoded);
+      }
+      const base = decoded.split('/').pop() || '';
+      if (base && fallbackDataUrlByAssetUrl.has(base)) {
+        return fallbackDataUrlByAssetUrl.get(base);
+      }
+      const stem = base.replace(/\.[^.]+$/, '');
+      if (stem && fallbackDataUrlByAssetUrl.has(stem)) {
+        return fallbackDataUrlByAssetUrl.get(stem);
+      }
+    } catch {
+      // ignore
+    }
   }
   return undefined;
 }
@@ -376,8 +477,7 @@ export async function refreshAssetCatalog(): Promise<HybridAssetItem[]> {
   for (const rec of vaultRecords) {
     if (!rec?.asset?.id) continue;
     if (rec.dataUrl) {
-      fallbackDataUrlByAssetUrl.set(rec.asset.url, rec.dataUrl);
-      fallbackDataUrlByAssetUrl.set(rec.asset.id, rec.dataUrl);
+      registerAssetBackupKeys(rec.asset, rec.dataUrl);
     }
     byId.set(rec.asset.id, {
       ...rec.asset,
@@ -389,8 +489,8 @@ export async function refreshAssetCatalog(): Promise<HybridAssetItem[]> {
   for (const sa of serverAssets) {
     if (!sa?.id) continue;
     const vaultBackup = fallbackDataUrlByAssetUrl.get(sa.id);
-    if (vaultBackup && sa.url) {
-      fallbackDataUrlByAssetUrl.set(sa.url, vaultBackup);
+    if (vaultBackup) {
+      registerAssetBackupKeys(sa, vaultBackup);
     }
     byId.set(sa.id, sa);
   }
@@ -402,7 +502,24 @@ export async function refreshAssetCatalog(): Promise<HybridAssetItem[]> {
 export function findAssetByIdOrTheme(idOrTheme?: string): HybridAssetItem | undefined {
   if (!idOrTheme) return undefined;
   let normalized = idOrTheme.trim().toLowerCase();
-  if (normalized === 'boy_scared') normalized = 'rafu_scared';
+  const aliasMap: Record<string, string> = {
+    boy_scared: 'farhan_scared_surprised',
+    rafu_scared: 'farhan_scared_surprised',
+    farhan_scared: 'farhan_scared_surprised',
+    rafu_walk_talk: 'farhan_walk',
+    farhan_walk_talk: 'farhan_walk',
+    rafu_running_away: 'farhan_run',
+    farhan_running_away: 'farhan_run',
+    cow: 'cow_eating',
+    cow_grass_eating: 'cow_eating',
+    cow_mooing: 'cow_talking_mooing',
+    cow_attacking: 'cow_run',
+    goat: 'goat_walk',
+    field: 'feild',
+  };
+  if (aliasMap[normalized]) {
+    normalized = aliasMap[normalized];
+  }
   return cachedCatalog.find((a) => a.id.toLowerCase() === normalized);
 }
 
@@ -803,7 +920,6 @@ export function selectActionAwareSpriteId(
   char: Pick<VideoCharacterState, 'id' | 'name' | 'action' | 'expression' | 'speech' | 'spriteAssetId'>,
   sceneContext = ''
 ): string | undefined {
-  const charNameLow = (char.name || '').toLowerCase().replace(/গুরু/g, 'গরু');
   const spIdLow = (char.spriteAssetId || '').toLowerCase();
   const actionLow = (char.action || '').toLowerCase();
   const expLow = (char.expression || '').toLowerCase();
@@ -812,77 +928,126 @@ export function selectActionAwareSpriteId(
     .replace(/গুতু/g, 'গুঁতো')
     .replace(/দোড়ানি/g, 'দৌড়ানি');
 
-  // Cow family -> 8-frame sheets
-  if (
-    spIdLow.startsWith('cow') ||
-    /(গরু|গাভী|ষাঁড়|বাছুর|\bcow\b|\bbull\b|\bcattle\b)/.test(charNameLow)
-  ) {
-    const calmGrazing = /(graz|eat_grass|eat|idle|calm|rest)/.test(actionLow);
-    const mooCue =
-      spIdLow === 'cow_mooing' ||
-      isActionMatch(actionLow, /(moo|হাম্বা|ডাক)/) ||
-      isActionMatch(normalizedCtx, /(moo|হাম্বা|ডাক|talk|speak|কথা)/);
-    const attackCue = isActionMatch(
-      normalizedCtx,
-      /(attack|charge|butt|chase|গুতো|গুঁতো|তাড়া|তেড়ে|আক্রমণ|ধাক্কা|দৌড়ানি)/
-    );
+  const actorId =
+    tryResolveActorId(spIdLow) ||
+    tryResolveActorId(char.name) ||
+    tryResolveActorId(char.id);
+
+  // Cow family -> 6 8-frame PNG sheets
+  if (actorId === 'cow') {
     if (
+      spIdLow === 'cow_sit_lie_down' ||
+      /(sit|lie|rest|sleep|বসা|বসে|শুয়ে|বিশ্রাম|ঘুম)/.test(actionLow)
+    ) {
+      return 'cow_sit_lie_down';
+    }
+    if (
+      spIdLow === 'cow_run' ||
       spIdLow === 'cow_attacking' ||
-      attackCue ||
-      (expLow === 'angry' && !calmGrazing && !mooCue)
+      /(run|flee|chase|charge|attack|dour|দৌড়|তাড়া|দৌড়ানি)/.test(actionLow) ||
+      /(তাড়া|দৌড়ানি|দৌড়|তেড়ে|আক্রমণ|ধাক্কা|\brun(?:ning)?\b|\bchas(?:e|ing)\b)/.test(normalizedCtx)
     ) {
-      return 'cow_attacking';
+      return 'cow_run';
     }
-    if (mooCue || speechLow.trim().length > 0) {
-      return 'cow_mooing';
+    if (
+      spIdLow === 'cow_angry' ||
+      /(angry|mad|butt|গুতো|গুঁতো|রাগ|রেগে)/.test(normalizedCtx) ||
+      expLow === 'angry'
+    ) {
+      return 'cow_angry';
     }
-    return 'cow_grass_eating';
+    if (
+      spIdLow === 'cow_talking_mooing' ||
+      spIdLow === 'cow_mooing' ||
+      /(moo|talk|speak|হাম্বা|ডাক|কথা)/.test(normalizedCtx) ||
+      speechLow.trim().length > 0
+    ) {
+      return 'cow_talking_mooing';
+    }
+    if (spIdLow === 'cow_walk' || /(walk|হাঁট)/.test(actionLow)) {
+      return 'cow_walk';
+    }
+    return 'cow_eating';
   }
 
-  // Tiger family -> 8-frame sheets
-  if (
-    spIdLow.startsWith('tiger') ||
-    /(বাঘ|রয়েল|সিংহ|\btiger\b|\blion\b)/.test(charNameLow)
-  ) {
+  // Goat family -> 7 8-frame PNG sheets
+  if (actorId === 'goat') {
     if (
-      spIdLow === 'tiger_run_attack' ||
-      isActionMatch(
-        `${actionLow} ${speechLow} ${sceneContext.toLowerCase()}`,
-        /(run|attack|chase|pounce|jump|charge|দৌড়|তাড়া|ঝাঁপ|আক্রমণ|শিকার)/
-      )
+      spIdLow === 'goat_sit_lie_down' ||
+      /(sit|lie|rest|sleep|বসা|বসে|শুয়ে|বিশ্রাম|ঘুম)/.test(actionLow)
     ) {
-      return 'tiger_run_attack';
+      return 'goat_sit_lie_down';
     }
-    return 'tiger_walk_roar';
+    if (
+      spIdLow === 'goat_run' ||
+      /(run|flee|escape|chase|দৌড়|পালা|ভাগ|তাড়া)/.test(actionLow) ||
+      /(দৌড়|পালা|ভাগ|তাড়া|\brun(?:ning)?\b|\bflee(?:ing)?\b|\bchas(?:e|ing)\b)/.test(normalizedCtx)
+    ) {
+      return 'goat_run';
+    }
+    if (
+      spIdLow === 'goat_scared' ||
+      ['shocked', 'crying', 'exhausted'].includes(expLow) ||
+      /(scared|shocked|afraid|fear|panick|ভয়|আতঙ্ক|চমক|বাঁচাও)/.test(normalizedCtx)
+    ) {
+      return 'goat_scared';
+    }
+    if (
+      spIdLow === 'goat_angry' ||
+      expLow === 'angry' ||
+      /(angry|mad|butt|গুতো|গুঁতো|রাগ|রেগে)/.test(normalizedCtx)
+    ) {
+      return 'goat_angry';
+    }
+    if (
+      spIdLow === 'goat_talking' ||
+      /(talk|speak|bleat|মে-এ্যা|ডাক|কথা)/.test(normalizedCtx) ||
+      speechLow.trim().length > 0
+    ) {
+      return 'goat_talking';
+    }
+    if (
+      spIdLow === 'goat_eating' ||
+      /(eat|graz|ঘাস|খাচ্ছে)/.test(normalizedCtx)
+    ) {
+      return 'goat_eating';
+    }
+    return 'goat_walk';
   }
 
-  // Rafu / Boy family -> 8-frame sheets
-  if (
-    spIdLow.startsWith('rafu') ||
-    spIdLow === 'boy_scared' ||
-    /(রাফু|রফু|rafu|rofu|ছেলে|বালক|\bboy\b)/.test(charNameLow)
-  ) {
+  // Farhan family -> 4 8-frame PNG sheets
+  if (actorId === 'farhan') {
     if (
+      spIdLow === 'farhan_jump' ||
+      /(jump|fall|trip|লাফ|পড়ে)/.test(normalizedCtx)
+    ) {
+      return 'farhan_jump';
+    }
+    if (
+      spIdLow === 'farhan_run' ||
+      spIdLow === 'farhan_running_away' ||
       spIdLow === 'rafu_running_away' ||
       isActionMatch(
         `${actionLow} ${speechLow} ${sceneContext.toLowerCase()}`,
-        /(run|flee|escape|দৌড়|পালা|ভাগ)/
+        /(run|flee|escape|chase|দৌড়|পালা|ভাগ)/
       )
     ) {
-      return 'rafu_running_away';
+      return 'farhan_run';
     }
     if (
+      spIdLow === 'farhan_scared_surprised' ||
+      spIdLow === 'farhan_scared' ||
       spIdLow === 'rafu_scared' ||
       spIdLow === 'boy_scared' ||
       ['shocked', 'crying', 'exhausted', 'confused'].includes(expLow) ||
       isActionMatch(
         `${actionLow} ${speechLow} ${sceneContext.toLowerCase()}`,
-        /(scared|shocked|afraid|fear|panick|scream|jump|cry|ভয়|আতঙ্ক|চমক|কান্না|ওরে|বাঁচাও)/
+        /(scared|surprised|shocked|afraid|fear|panick|scream|cry|ভয়|অবাক|আতঙ্ক|চমক|কান্না|ওরে|বাঁচাও)/
       )
     ) {
-      return 'rafu_scared';
+      return 'farhan_scared_surprised';
     }
-    return 'rafu_walk_talk';
+    return 'farhan_walk';
   }
 
   return undefined;
@@ -899,9 +1064,9 @@ export function shouldCharacterUseSpriteSheet(
   if (char.kind === 'sprite_actor' || Boolean(char.spriteAssetId)) return true;
   if (usesLegacyStickPropScene) return false;
 
-  const charNameLow = (char.name || '').toLowerCase().replace(/গুরু/g, 'গরু');
-  return /(গরু|গাভী|ষাঁড়|বাঘ|রাফু|রফু|rafu|rofu|ছেলে|বালক|\bcow\b|\btiger\b|\bboy\b)/.test(
-    charNameLow
+  return (
+    tryResolveActorId(char.name) !== null ||
+    tryResolveActorId(char.id) !== null
   );
 }
 
@@ -909,12 +1074,19 @@ export function resolveSpriteAssetForCharacter(
   char: VideoCharacterState,
   sceneContext = ''
 ): HybridAssetItem | undefined {
-  // Humans rendered with articulated rig stay human_rig unless they match Rafu/Cow/Tiger 8-frame sheets
   if (char.kind === 'human_rig' && !shouldCharacterUseSpriteSheet(char)) {
     return undefined;
   }
 
-  // Prioritize action-aware 8-frame sheet for Cow, Tiger, and Rafu/Boy
+  // Preserve user-uploaded / AI custom sprites if explicitly assigned
+  if (char.spriteAssetId) {
+    const exact = findAssetByIdOrTheme(char.spriteAssetId);
+    if (exact && exact.source !== 'builtin') {
+      return exact;
+    }
+  }
+
+  // Prioritize action-aware sheet for Cow, Goat, and Farhan
   const smartId = selectActionAwareSpriteId(char, sceneContext);
   if (smartId) {
     const smartAsset = findAssetByIdOrTheme(smartId);
@@ -926,12 +1098,13 @@ export function resolveSpriteAssetForCharacter(
     if (exact) return exact;
   }
 
+  const canonical = resolveCanonicalCharacterId(char.name || char.id);
   const hay =
     char.kind === 'sprite_actor'
-      ? `${char.name || ''} ${char.speech || ''} ${sceneContext || ''}`
+      ? `${char.name || ''} ${char.speech || ''} ${sceneContext || ''} ${canonical}`
           .toLowerCase()
           .replace(/গুরু/g, 'গরু')
-      : `${char.name || ''}`.toLowerCase().replace(/গুরু/g, 'গরু');
+      : `${char.name || ''} ${canonical}`.toLowerCase().replace(/গুরু/g, 'গরু');
 
   if (!hay.trim()) return undefined;
 

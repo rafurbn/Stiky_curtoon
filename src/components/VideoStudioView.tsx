@@ -7,6 +7,7 @@ import {
   Download,
   Film,
   Mic,
+  Music,
   Pause,
   Play,
   RefreshCw,
@@ -55,10 +56,36 @@ import {
   preloadScriptAssets,
   refreshAssetCatalog,
   resolveSpriteAssetForCharacter,
+  saveUploadedAssetLocally,
 } from '../lib/hybridSpriteCatalog';
 import { startVideoAudioSession, type AudioSession } from '../lib/videoAudioEngine';
 import { prepareLipSyncForScript } from '../lib/lipSyncAnalyzer';
 import { getRenderedVideoBlobFromVault } from '../lib/videoStorage';
+import { BILINGUAL_DICTIONARY_PAIRS } from '../lib/characterDictionary';
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error || new Error('File read error'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function unlockBrowserAudioOnGesture() {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const tmp = new AudioCtx();
+    void tmp.resume().finally(() => {
+      void tmp.close().catch(() => {});
+    });
+  } catch {
+    // ignore
+  }
+}
 
 interface VideoStudioViewProps {
   video: VideoItem;
@@ -157,6 +184,10 @@ export function VideoStudioView({
   const [customHint, setCustomHint] = useState('');
   const [selectedSongAssetId, setSelectedSongAssetId] = useState<string>('auto');
   const [selectedBgmAssetId, setSelectedBgmAssetId] = useState<string>('auto');
+  const [songPlayMode, setSongPlayMode] = useState<'singing_scenes' | 'whole_video'>(
+    'singing_scenes'
+  );
+  const [isUploadingSong, setIsUploadingSong] = useState(false);
 
   // Optional hidden advanced controls (for users who want manual fine-tuning)
   const [showAdvancedEditor, setShowAdvancedEditor] = useState(false);
@@ -318,6 +349,7 @@ export function VideoStudioView({
   };
 
   const startPlayback = async (fromSec = elapsedSec) => {
+    unlockBrowserAudioOnGesture();
     stopPlayback();
 
     let workingVideo = video;
@@ -350,6 +382,12 @@ export function VideoStudioView({
     try {
       const session = await startVideoAudioSession(workingVideo, startAt, false);
       audioSessionRef.current = session;
+      if ((session.failedCustomAudioCount || 0) > 0 && (session.activeCustomAudioCount || 0) === 0) {
+        setStatusMsg({
+          type: 'err',
+          text: 'যুক্ত করা অডিও/গান ফাইলটি পাওয়া যায়নি বা ডিকোড হয়নি — অনুগ্রহ করে MP3 গানটি আবার আপলোড করুন।',
+        });
+      }
     } catch {
       // Ignore audio block if autoplay prevented
     }
@@ -424,6 +462,7 @@ export function VideoStudioView({
           clientCustomAssets,
           selectedSongAssetId,
           selectedBgmAssetId,
+          songPlayMode,
         }),
       });
       const data = await res.json();
@@ -447,9 +486,14 @@ export function VideoStudioView({
       });
       await handleSynthesizeVoicesForScript(newVideo, 'auto');
 
+      const songNote = data.attachedSongName
+        ? ` · গান যুক্ত হয়েছে: "${data.attachedSongName}"`
+        : data.customBgmName
+          ? ` · BGM যুক্ত হয়েছে: "${data.customBgmName}"`
+          : '';
       setStatusMsg({
         type: 'ok',
-        text: 'সবকিছু প্রস্তুত! এখন Play চাপুন অথবা MP4 হিসেবে সেইভ করুন।',
+        text: `সবকিছু প্রস্তুত! এখন Play চাপুন অথবা MP4 হিসেবে সেইভ করুন${songNote}।`,
       });
     } catch (err) {
       setGenerationFailed(true);
@@ -463,6 +507,7 @@ export function VideoStudioView({
   };
 
   const handleRenderAndSave = async () => {
+    unlockBrowserAudioOnGesture();
     stopPlayback();
     setIsRecording(true);
     setRenderPct(0);
@@ -509,6 +554,89 @@ export function VideoStudioView({
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   };
 
+  const persistAudioAsset = async (
+    file: File,
+    category: 'audio_song' | 'audio_bgm' = 'audio_song'
+  ): Promise<{ asset: HybridAssetItem; dataUrl: string }> => {
+    const cleanName = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || file.name;
+    const dataUrl = await readFileAsDataUrl(file);
+    let savedAsset: HybridAssetItem | null = null;
+
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      form.append('name', cleanName);
+      form.append('category', category);
+      form.append('keywords', cleanName);
+      const res = await fetch('/api/assets/upload', { method: 'POST', body: form });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.asset) savedAsset = data.asset as HybridAssetItem;
+      }
+    } catch {
+      // Fallback to local vault below
+    }
+
+    if (!savedAsset) {
+      const extLow = (file.name.split('.').pop() || 'mp3').toLowerCase();
+      const fmt: HybridAssetItem['format'] =
+        extLow === 'wav' || extLow === 'ogg' || extLow === 'm4a' ? extLow : 'mp3';
+      savedAsset = {
+        id: `song_${Date.now().toString(36)}`,
+        name: cleanName,
+        keywords: cleanName.toLowerCase().split(/[\s,_\-।()]+/).filter((w) => w.length >= 2),
+        category,
+        format: fmt,
+        source: 'uploaded',
+        url: dataUrl,
+        createdAt: new Date().toISOString(),
+      };
+    }
+
+    await saveUploadedAssetLocally(savedAsset, dataUrl);
+    const fresh = await refreshAssetCatalog().catch(() => getCachedAssetCatalog());
+    setHybridAssets(fresh);
+    return { asset: savedAsset, dataUrl };
+  };
+
+  const handleQuickUploadStudioSong = async (
+    file: File | undefined,
+    category: 'audio_song' | 'audio_bgm' = 'audio_song'
+  ) => {
+    if (!file) return;
+    stopPlayback();
+    setIsUploadingSong(true);
+    setStatusMsg(null);
+    try {
+      const { asset, dataUrl } = await persistAudioAsset(file, category);
+      if (category === 'audio_song') {
+        setSelectedSongAssetId(asset.id);
+      } else {
+        setSelectedBgmAssetId(asset.id);
+      }
+      // Also attach right away to current preview project's BGM if in whole_video or Scene 0 lead if singing
+      if (category === 'audio_bgm' || songPlayMode === 'whole_video') {
+        onUpdateVideo({
+          ...video,
+          customBgmAssetId: asset.id,
+          customBgmUrl: asset.url || dataUrl,
+          customBgmName: asset.name,
+        });
+      }
+      setStatusMsg({
+        type: 'ok',
+        text: `গান ("${asset.name}") লাইব্রেরিতে সেইভ ও নির্বাচিত হয়েছে! এখন নতুন ভিডিও তৈরি করুন বা প্লে করুন।`,
+      });
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'অডিও ফাইল আপলোড করা যায়নি।',
+      });
+    } finally {
+      setIsUploadingSong(false);
+    }
+  };
+
   const handleUploadCustomAudio = async (
     sceneIdx: number,
     charIdx: number,
@@ -516,16 +644,22 @@ export function VideoStudioView({
   ) => {
     if (!file) return;
     stopPlayback();
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const dataUrl = String(reader.result || '');
-      if (!dataUrl) return;
+    try {
+      const { asset, dataUrl } = await persistAudioAsset(file, 'audio_song');
+      setSelectedSongAssetId(asset.id);
       const nextScenes = video.scenes.map((sc, sI) =>
         sI === sceneIdx
           ? {
               ...sc,
               characters: sc.characters.map((ch, cI) =>
-                cI === charIdx ? { ...ch, customAudioDataUrl: dataUrl } : ch
+                cI === charIdx
+                  ? {
+                      ...ch,
+                      customAudioDataUrl: dataUrl,
+                      customAudioAssetId: asset.id,
+                      customAudioUrl: asset.url,
+                    }
+                  : ch
               ),
             }
           : sc
@@ -535,10 +669,14 @@ export function VideoStudioView({
       await prepareLipSyncForScript(updated).catch(() => {});
       setStatusMsg({
         type: 'ok',
-        text: `আপনার নিজস্ব অডিও ক্লিপ ("${file.name}") দৃশ্য ${sceneIdx + 1}-এ যুক্ত হয়েছে!`,
+        text: `অডিও ("${asset.name}") দৃশ্য ${sceneIdx + 1}-এ যুক্ত ও স্টুডিওতে সংরক্ষিত হয়েছে! নতুন কার্টুনেও এটি ব্যবহার করতে পারবেন।`,
       });
-    };
-    reader.readAsDataURL(file);
+    } catch {
+      setStatusMsg({
+        type: 'err',
+        text: 'অডিও ফাইল পড়া যায়নি। অনুগ্রহ করে .mp3 বা .wav ফাইল দিন।',
+      });
+    }
   };
 
   const toggleMicRecording = async (sceneIdx: number, charIdx: number) => {
@@ -776,27 +914,61 @@ export function VideoStudioView({
               </div>
             </div>
 
+            {/* Bilingual 3-Character Actor Dictionary Bar */}
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-slate-700">
+                মাত্র ৩ চরিত্র · বাংলা/English ডিকশনারি (ক্লিক করলে স্ক্রিপ্টে যোগ হবে):
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {BILINGUAL_DICTIONARY_PAIRS.map((pair) => (
+                  <button
+                    key={pair.id}
+                    type="button"
+                    onClick={() => {
+                      const insertToken = `${pair.bn}: `;
+                      if (creationMode !== 'auto') {
+                        setCustomScript((prev) =>
+                          prev.trim()
+                            ? `${prev.trimEnd()}\n${insertToken}`
+                            : insertToken
+                        );
+                      } else {
+                        setCustomHint((prev) =>
+                          prev.trim() ? `${prev.trimEnd()} ${pair.bn}` : pair.bn
+                        );
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:border-slate-500 hover:bg-slate-100 whitespace-nowrap"
+                  >
+                    <span className="font-mono-tabular text-slate-500">{pair.en}</span>
+                    <span className="text-slate-400">=</span>
+                    <span>{pair.bn}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {creationMode !== 'auto' ? (
               <div className="space-y-3">
                 <textarea
                   rows={6}
                   value={customScript}
                   onChange={(e) => setCustomScript(e.target.value)}
-                  placeholder={`আপনার স্প্রাইট চরিত্র (গরু, বাঘ, রফু/রাফু) ও গান/মিউজিক অনুযায়ী গল্প লিখুন...\n\nউদাহরণ:\nরফু গান গাইতে গাইতে মাঠ দিয়ে হেটে যাচ্ছে: গুরু উপায় বল না।\nহাঁটতে হাঁটতে মাঠে একটি গরুর পাশে আসে।\nগরু গান শুনে রাগান্বিতভাবে হাম্বা ডাকবে এবং গুঁতো দিয়ে রফুকে দৌড়ানি দিবে।`}
+                  placeholder={`শুধু আপনার গল্প বা সংলাপ লিখুন (৩ চরিত্র: ফারহান / farhan, গরু / cow, ছাগল / goat)...\n\nউদাহরণ:\nfarhan: আজ মাঠে খুব সুন্দর বাতাস, আমি একটু গান গাই!\ncow: হাম্বাআআ! আমার ঘাসের ওপর গান গাস কেন?\ngoat: মে-এ্যা-এ্যা! ফারহান ভাই পালাও, গরু তেড়ে আসছে!`}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-3 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none"
                 />
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                   <span>
                     {creationMode === 'local_script'
-                      ? 'লোকাল ডিরেক্টর: সম্পূর্ণ খরচশূন্য, তাৎক্ষণিক ও ৫০৩-মুক্ত — আপনার স্প্রাইট, ব্যাকগ্রাউন্ড ও MP3 স্বয়ংক্রিয়ভাবে সাজাবে'
-                      : 'AI ডিরেক্টর: অজানা দৃশ্য বা নতুন সংলাপ Gemini AI দিয়ে সাজাবে'}
+                      ? 'লোকাল ডিরেক্টর: ইংরেজি (cow, goat, farhan) বা বাংলা যেকোনো স্ক্রিপ্ট তাৎক্ষণিক কার্টুন বানাবে — কখনোই আটকাবে না'
+                      : 'AI ডিরেক্টর: অজানা দৃশ্য ও সংলাপ Gemini AI দিয়ে সাজাবে (চাপ থাকলে অটো লোকাল ব্যাকআপ চলবে)'}
                   </span>
                   {!customScript.trim() && (
                     <button
                       type="button"
                       onClick={() =>
                         setCustomScript(
-                          'রফু গান গাইতে গাইতে মাঠ দিয়ে হেটে যাচ্ছে: গুরু উপায় বল না।\nহাঁটতে হাঁটতে মাঠে একটি গরুর পাশে আসে।\nগরু গান শুনে রাগান্বিতভাবে হাম্বা ডাকবে এবং গুঁতো দিয়ে রফুকে দৌড়ানি দিবে।'
+                          'ফারহান গান গাইতে গাইতে সবুজ মাঠ দিয়ে হেঁটে যাচ্ছে: আজকের দিনটা দারুণ রে!\nমাঠে একটি গরু আর একটি ছাগল ঘাস খাচ্ছে।\ncow: হাম্বাআআ! আমার ঘাসের ওপর দাঁড়িয়ে গান গাইছিস কেন?\ngoat: মে-এ্যা! ফারহান ভাই, তাড়াতাড়ি পালাও!\nগরু রেগে গুঁতো দিতে ফারহানকে তাড়া দিল, আর ছাগলও পেছন পেছন দৌড়াল!'
                         )
                       }
                       className="font-semibold text-slate-700 underline underline-offset-2 hover:text-slate-900 whitespace-nowrap"
@@ -812,11 +984,11 @@ export function VideoStudioView({
                   type="text"
                   value={customHint}
                   onChange={(e) => setCustomHint(e.target.value)}
-                  placeholder="চাইলে ১ লাইনে গল্পের আইডিয়া দিন (খালি রাখলে AI নিজেই স্প্রাইট চরিত্র নিয়ে নতুন গল্প লিখবে)"
+                  placeholder="চাইলে ১ লাইনে আইডিয়া দিন (যেমন: farhan, cow আর goat মিলে বাজারে গেল) — খালি রাখলেও নতুন গল্প হবে"
                   className="w-full rounded-lg border border-slate-300 px-3.5 py-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none"
                 />
                 <p className="text-xs text-slate-500">
-                  AI স্বাধীনভাবে দৃশ্যের সংখ্যা, স্প্রাইট চরিত্র, ব্যাকগ্রাউন্ড ও ডাবিং সাজাবে
+                  ফারহান, গরু ও ছাগল চরিত্র নিয়ে দৃশ্য, সংলাপ, ব্যাকগ্রাউন্ড ও ডাবিং স্বয়ংক্রিয়ভাবে সাজাবে
                 </p>
               </div>
             )}
@@ -899,118 +1071,141 @@ export function VideoStudioView({
                   </div>
                 )}
 
-                {hybridAssets.some((a) => isAudioAssetCategory(a.category)) && (
-                  <div className="space-y-2 border-t border-slate-200 pt-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-semibold text-slate-500 mr-1">
-                        গান / মিউজিক:
-                      </span>
-                      {hybridAssets
-                        .filter((a) => isAudioAssetCategory(a.category))
-                        .map((a) => {
-                          const shortLabel = a.name.replace(/\s*\(.*?\)\s*/g, '').trim() || a.id;
-                          const isPicked =
-                            (a.category === 'audio_song' && selectedSongAssetId === a.id) ||
-                            (a.category === 'audio_bgm' && selectedBgmAssetId === a.id);
-                          return (
-                            <button
-                              key={a.id}
-                              type="button"
-                              onClick={() => {
-                                if (a.category === 'audio_song') {
-                                  setSelectedSongAssetId((prev) =>
-                                    prev === a.id ? 'auto' : a.id
-                                  );
-                                } else if (a.category === 'audio_bgm') {
-                                  setSelectedBgmAssetId((prev) =>
-                                    prev === a.id ? 'auto' : a.id
-                                  );
-                                }
-                                if (creationMode !== 'auto') {
-                                  setCustomScript((prev) =>
-                                    prev.includes(shortLabel)
-                                      ? prev
-                                      : prev.trim()
-                                        ? `${prev.trimEnd()} (${shortLabel})`
-                                        : shortLabel
-                                  );
-                                } else {
-                                  setCustomHint((prev) =>
-                                    prev.includes(shortLabel)
-                                      ? prev
-                                      : prev.trim()
-                                        ? `${prev.trimEnd()} (${shortLabel})`
-                                        : shortLabel
-                                  );
-                                }
-                              }}
-                              className={`rounded-md border px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
-                                isPicked
-                                  ? 'border-slate-900 bg-slate-900 text-white'
-                                  : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400 hover:text-slate-900'
-                              }`}
-                            >
-                              {shortLabel}
-                            </button>
-                          );
-                        })}
-                    </div>
-
-                    {(hybridAssets.some((a) => a.category === 'audio_song') ||
-                      hybridAssets.some((a) => a.category === 'audio_bgm')) && (
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                        {hybridAssets.some((a) => a.category === 'audio_song') && (
-                          <div>
-                            <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                              এই ভিডিওর গান (MP3/WAV)
-                            </label>
-                            <select
-                              value={selectedSongAssetId}
-                              onChange={(e) => setSelectedSongAssetId(e.target.value)}
-                              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900"
-                            >
-                              <option value="auto">অটো ম্যাচ (স্ক্রিপ্টে গান/নাম থাকলে)</option>
-                              {hybridAssets
-                                .filter((a) => a.category === 'audio_song')
-                                .map((a) => (
-                                  <option key={a.id} value={a.id}>
-                                    {a.name}
-                                  </option>
-                                ))}
-                              <option value="none">গান ছাড়া</option>
-                            </select>
-                          </div>
-                        )}
-                        {hybridAssets.some(
-                          (a) => a.category === 'audio_bgm' || a.category === 'audio_song'
-                        ) && (
-                          <div>
-                            <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                              ব্যাকগ্রাউন্ড মিউজিক (BGM)
-                            </label>
-                            <select
-                              value={selectedBgmAssetId}
-                              onChange={(e) => setSelectedBgmAssetId(e.target.value)}
-                              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900"
-                            >
-                              <option value="auto">অটো / ডিফল্ট ফোক সুর</option>
-                              {hybridAssets
-                                .filter(
-                                  (a) => a.category === 'audio_bgm' || a.category === 'audio_song'
-                                )
-                                .map((a) => (
-                                  <option key={a.id} value={a.id}>
-                                    {a.name} ({a.category === 'audio_bgm' ? 'BGM' : 'গান লুপ'})
-                                  </option>
-                                ))}
-                              <option value="none">ব্যাকগ্রাউন্ড মিউজিক ছাড়া</option>
-                            </select>
-                          </div>
-                        )}
-                      </div>
-                    )}
+                <div className="space-y-2.5 border-t border-slate-200 pt-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-800">
+                      <Music className="h-3.5 w-3.5 text-slate-600" />
+                      <span>গান / মিউজিক (MP3, WAV, OGG)</span>
+                    </span>
+                    <label
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-100 whitespace-nowrap ${
+                        isUploadingSong ? 'opacity-60 pointer-events-none' : ''
+                      }`}
+                    >
+                      <Upload className="h-3 w-3" />
+                      <span>{isUploadingSong ? 'আপলোড হচ্ছে...' : 'MP3 গান আপলোড করুন'}</span>
+                      <input
+                        type="file"
+                        accept="audio/*,.mp3,.wav,.ogg,.m4a"
+                        className="hidden"
+                        onChange={(e) => {
+                          const picked = e.target.files?.[0];
+                          e.currentTarget.value = '';
+                          void handleQuickUploadStudioSong(picked, 'audio_song');
+                        }}
+                      />
+                    </label>
                   </div>
-                )}
+
+                  {hybridAssets.some((a) => isAudioAssetCategory(a.category)) ? (
+                    <>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {hybridAssets
+                          .filter((a) => isAudioAssetCategory(a.category))
+                          .map((a) => {
+                            const shortLabel = a.name.replace(/\s*\(.*?\)\s*/g, '').trim() || a.id;
+                            const isPicked =
+                              (a.category === 'audio_song' && selectedSongAssetId === a.id) ||
+                              (a.category === 'audio_bgm' && selectedBgmAssetId === a.id);
+                            return (
+                              <button
+                                key={a.id}
+                                type="button"
+                                onClick={() => {
+                                  if (a.category === 'audio_song') {
+                                    setSelectedSongAssetId((prev) =>
+                                      prev === a.id ? 'auto' : a.id
+                                    );
+                                  } else if (a.category === 'audio_bgm') {
+                                    setSelectedBgmAssetId((prev) =>
+                                      prev === a.id ? 'auto' : a.id
+                                    );
+                                  }
+                                }}
+                                className={`rounded-md border px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                                  isPicked
+                                    ? 'border-slate-900 bg-slate-900 text-white'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-400 hover:text-slate-900'
+                                }`}
+                              >
+                                {shortLabel}
+                              </button>
+                            );
+                          })}
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                            এই ভিডিওর গান
+                          </label>
+                          <select
+                            value={selectedSongAssetId}
+                            onChange={(e) => setSelectedSongAssetId(e.target.value)}
+                            className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium text-slate-900"
+                          >
+                            <option value="auto">অটো ম্যাচ (স্ক্রিপ্ট/গান)</option>
+                            {hybridAssets
+                              .filter((a) => a.category === 'audio_song')
+                              .map((a) => (
+                                <option key={a.id} value={a.id}>
+                                  {a.name}
+                                </option>
+                              ))}
+                            <option value="none">গান ছাড়া</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                            গানের ব্যাপ্তি
+                          </label>
+                          <select
+                            value={songPlayMode}
+                            onChange={(e) =>
+                              setSongPlayMode(
+                                e.target.value === 'whole_video'
+                                  ? 'whole_video'
+                                  : 'singing_scenes'
+                              )
+                            }
+                            className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium text-slate-900"
+                          >
+                            <option value="singing_scenes">হাঁটা ও গানের দৃশ্যে</option>
+                            <option value="whole_video">পুরো কার্টুনে বাজবে</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                            ব্যাকগ্রাউন্ড মিউজিক
+                          </label>
+                          <select
+                            value={selectedBgmAssetId}
+                            onChange={(e) => setSelectedBgmAssetId(e.target.value)}
+                            className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium text-slate-900"
+                          >
+                            <option value="auto">অটো / ফোক সুর</option>
+                            {hybridAssets
+                              .filter(
+                                (a) => a.category === 'audio_bgm' || a.category === 'audio_song'
+                              )
+                              .map((a) => (
+                                <option key={a.id} value={a.id}>
+                                  {a.name} ({a.category === 'audio_bgm' ? 'BGM' : 'লুপ'})
+                                </option>
+                              ))}
+                            <option value="none">মিউজিক ছাড়া</option>
+                          </select>
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-[11px] text-slate-500">
+                      এখনো কোনো MP3 গান যুক্ত নেই — ডানের <strong>“MP3 গান আপলোড করুন”</strong> বাটনে ক্লিক করে সরাসরি আপনার গান কার্টুনে যোগ করুন।
+                    </p>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1524,7 +1719,7 @@ export function VideoStudioView({
                                     className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs"
                                   >
                                     <option value="human_rig">মানুষ (আর্টিকুলেটেড রিগ)</option>
-                                    <option value="sprite_actor">প্রাণী / গাড়ি (স্প্রাইট শিট)</option>
+                                    <option value="sprite_actor">অ্যাক্টর স্প্রাইট (গরু / ছাগল / ফারহান)</option>
                                   </select>
 
                                   {ch.kind === 'sprite_actor' ? (

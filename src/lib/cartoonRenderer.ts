@@ -456,8 +456,77 @@ function drawCharacterDetails(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  if (id === 'rafu') {
-    // Spiky comic tuft
+  const normalizedId = String(id || '').toLowerCase();
+
+  if (normalizedId === 'cow' || normalizedId.startsWith('cow_')) {
+    // Curved cow horns
+    ctx.fillStyle = '#FDE68A';
+    ctx.beginPath();
+    ctx.moveTo(hx - r * 0.55, hy - r * 0.72);
+    ctx.quadraticCurveTo(hx - r * 0.98, hy - r * 1.32, hx - r * 0.35, hy - r * 1.15);
+    ctx.quadraticCurveTo(hx - r * 0.45, hy - r * 0.85, hx - r * 0.32, hy - r * 0.82);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(hx + r * 0.55, hy - r * 0.72);
+    ctx.quadraticCurveTo(hx + r * 0.98, hy - r * 1.32, hx + r * 0.35, hy - r * 1.15);
+    ctx.quadraticCurveTo(hx + r * 0.45, hy - r * 0.85, hx + r * 0.32, hy - r * 0.82);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Cow floppy ears
+    ctx.fillStyle = '#78350F';
+    ctx.beginPath();
+    ctx.ellipse(hx - r * 0.95, hy - r * 0.3, 8, 4.5, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(hx + r * 0.95, hy - r * 0.3, 8, 4.5, 0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Cow bell on chest
+    ctx.fillStyle = '#F59E0B';
+    ctx.beginPath();
+    ctx.arc(hx, bodyTopY + 11, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (normalizedId === 'goat' || normalizedId.startsWith('goat_')) {
+    // Swept-back goat horns
+    ctx.fillStyle = '#CBD5E1';
+    ctx.beginPath();
+    ctx.moveTo(hx - r * 0.3, hy - r * 0.88);
+    ctx.quadraticCurveTo(hx - r * 0.7, hy - r * 1.4, hx - r * 0.95, hy - r * 1.08);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(hx + r * 0.3, hy - r * 0.88);
+    ctx.quadraticCurveTo(hx + r * 0.7, hy - r * 1.4, hx + r * 0.95, hy - r * 1.08);
+    ctx.stroke();
+
+    // Droopy goat ears
+    ctx.fillStyle = '#94A3B8';
+    ctx.beginPath();
+    ctx.ellipse(hx - r * 0.92, hy - r * 0.08, 4.5, 9, 0.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(hx + r * 0.92, hy - r * 0.08, 4.5, 9, -0.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Cute goatee beard
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.moveTo(hx - 4, hy + r * 0.82);
+    ctx.lineTo(hx + facing * 3, hy + r * 1.18);
+    ctx.lineTo(hx + 5, hy + r * 0.82);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    // Farhan: spiky comic hair tuft + collar scarf
     ctx.beginPath();
     ctx.moveTo(hx - 10, hy - r + 2);
     ctx.lineTo(hx - 14, hy - r - 12);
@@ -467,66 +536,16 @@ function drawCharacterDetails(
     ctx.lineTo(hx + 16, hy - r - 10);
     ctx.lineTo(hx + 12, hy - r + 3);
     ctx.stroke();
-  } else if (id === 'folk') {
-    // Round comic glasses
-    ctx.lineWidth = 2.2;
+
+    // Farhan's sporty collar scarf
+    ctx.fillStyle = '#0EA5E9';
     ctx.beginPath();
-    ctx.arc(hx - r * 0.34, hy - r * 0.12, 8.5, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(hx + r * 0.34, hy - r * 0.12, 8.5, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(hx - r * 0.34 + 8.5, hy - r * 0.12);
-    ctx.lineTo(hx + r * 0.34 - 8.5, hy - r * 0.12);
-    ctx.stroke();
-    // Curly top
-    ctx.beginPath();
-    ctx.arc(hx - 6, hy - r - 2, 5, Math.PI, 0);
-    ctx.arc(hx + 4, hy - r - 3, 6, Math.PI, 0);
-    ctx.stroke();
-  } else if (id === 'boss') {
-    // Tie at chest
-    ctx.fillStyle = '#DC2626';
-    ctx.beginPath();
-    ctx.moveTo(hx, bodyTopY + 2);
-    ctx.lineTo(hx - 5, bodyTopY + 18);
-    ctx.lineTo(hx, bodyTopY + 26);
-    ctx.lineTo(hx + 5, bodyTopY + 18);
+    ctx.moveTo(hx - 9, bodyTopY + 1);
+    ctx.lineTo(hx + 9, bodyTopY + 1);
+    ctx.lineTo(hx + facing * 6, bodyTopY + 15);
+    ctx.lineTo(hx - facing * 2, bodyTopY + 10);
     ctx.closePath();
     ctx.fill();
-    ctx.stroke();
-    // Side hair sweep
-    ctx.beginPath();
-    ctx.moveTo(hx - r * 0.7, hy - r * 0.55);
-    ctx.quadraticCurveTo(hx, hy - r - 10, hx + r * 0.75, hy - r * 0.45);
-    ctx.stroke();
-  } else if (id === 'chacha') {
-    // Classic mustache
-    ctx.beginPath();
-    ctx.moveTo(hx, hy + r * 0.16);
-    ctx.quadraticCurveTo(hx - 10, hy + r * 0.08, hx - 14, hy + r * 0.25);
-    ctx.moveTo(hx, hy + r * 0.16);
-    ctx.quadraticCurveTo(hx + 10, hy + r * 0.08, hx + 14, hy + r * 0.25);
-    ctx.stroke();
-    // Cap / Topi
-    ctx.fillStyle = '#E2E8F0';
-    ctx.beginPath();
-    ctx.arc(hx, hy - r * 0.52, r * 0.72, Math.PI, 0);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  } else if (id === 'friend') {
-    // Backwards cap
-    ctx.fillStyle = '#2563EB';
-    ctx.beginPath();
-    ctx.arc(hx, hy - r * 0.45, r * 0.78, Math.PI, 0);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(hx - facing * r * 0.75, hy - r * 0.45);
-    ctx.lineTo(hx - facing * (r * 0.75 + 16), hy - r * 0.38);
     ctx.stroke();
   }
   ctx.restore();

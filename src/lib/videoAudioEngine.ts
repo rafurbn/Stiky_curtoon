@@ -1,9 +1,15 @@
 import type { VideoMusicStyle, VideoScript, VideoSfx, VideoVoiceClip } from '../types/comic';
-import { getAudioBackupDataUrl, resolveAssetUrlWithBackup } from './hybridSpriteCatalog';
+import {
+  getAudioBackupDataUrl,
+  refreshAssetCatalog,
+  resolveAssetUrlWithBackup,
+} from './hybridSpriteCatalog';
 
 export interface AudioSession {
   stream: MediaStream;
   stop: () => void;
+  activeCustomAudioCount?: number;
+  failedCustomAudioCount?: number;
 }
 
 function createNoiseBuffer(ctx: AudioContext, seconds = 2): AudioBuffer {
@@ -407,7 +413,28 @@ function scheduleBackgroundMusic(
   }
 }
 
+function dataUrlToArrayBuffer(dataUrl: string): ArrayBuffer | null {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return null;
+  const header = dataUrl.slice(0, commaIdx).toLowerCase();
+  if (!header.includes(';base64')) return null;
+  const b64 = dataUrl.slice(commaIdx + 1).replace(/\s+/g, '');
+  const binStr = atob(b64);
+  const len = binStr.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binStr.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
 async function fetchValidAudioArrayBuffer(urlOrDataUrl: string): Promise<ArrayBuffer> {
+  if (urlOrDataUrl.startsWith('data:')) {
+    const decoded = dataUrlToArrayBuffer(urlOrDataUrl);
+    if (decoded && decoded.byteLength > 0) {
+      return decoded;
+    }
+  }
   const res = await fetch(urlOrDataUrl);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const ct = (res.headers.get('content-type') || '').toLowerCase();
@@ -446,6 +473,8 @@ export async function startVideoAudioSession(
   startOffsetSec = 0,
   muteSpeaker = false
 ): Promise<AudioSession> {
+  await refreshAssetCatalog().catch(() => {});
+
   const AudioCtx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -606,7 +635,9 @@ export async function startVideoAudioSession(
     scheduleBackgroundMusic(ctx, musicGain, script.musicStyle, totalSec, startOffsetSec, baseTime);
   }
 
-  const duckWindows: Array<{ start: number; end: number }> = [];
+  const duckWindows: Array<{ start: number; end: number; level: number }> = [];
+  let activeCustomAudioCount = playedCustomBgm ? 1 : 0;
+  let failedCustomAudioCount = customBgmSrc && !bgmBuf ? 1 : 0;
 
   for (let sIdx = 0; sIdx < script.scenes.length; sIdx++) {
     const sc = script.scenes[sIdx];
@@ -633,7 +664,10 @@ export async function startVideoAudioSession(
   // Schedule continuous custom MP3/audio spans
   for (const sp of customSpans) {
     const buf = sp.buf;
-    if (!buf || buf.duration <= 0.05) continue;
+    if (!buf || buf.duration <= 0.05) {
+      failedCustomAudioCount++;
+      continue;
+    }
     const spanMaxEnd = Math.min(totalSec, sp.absEnd);
     const effectiveEnd = Math.min(spanMaxEnd, sp.absStart + buf.duration);
     if (effectiveEnd <= startOffsetSec) continue;
@@ -645,9 +679,9 @@ export async function startVideoAudioSession(
     const spanGain = ctx.createGain();
     const tStart = baseTime + delay;
     const tEnd = tStart + playDur;
-    spanGain.gain.setValueAtTime(1.0, tStart);
+    spanGain.gain.setValueAtTime(1.12, tStart);
     if (playDur > 0.35) {
-      spanGain.gain.setValueAtTime(1.0, Math.max(tStart, tEnd - 0.25));
+      spanGain.gain.setValueAtTime(1.12, Math.max(tStart, tEnd - 0.28));
       spanGain.gain.linearRampToValueAtTime(0.02, tEnd);
     }
     spanGain.connect(voiceGain);
@@ -656,9 +690,12 @@ export async function startVideoAudioSession(
     src.buffer = buf;
     src.connect(spanGain);
     src.start(tStart, trimStart, Math.min(buf.duration - trimStart, playDur));
+    activeCustomAudioCount++;
     duckWindows.push({
       start: tStart,
       end: tEnd,
+      // Mute synthesized BGM during a real uploaded song so notes don't clash; gently duck custom BGM
+      level: playedCustomBgm ? 0.07 : 0.006,
     });
   }
 
@@ -680,6 +717,7 @@ export async function startVideoAudioSession(
       duckWindows.push({
         start: baseTime + delay,
         end: baseTime + delay + Math.max(0.2, buf.duration - trimStart),
+        level: 0.09,
       });
     }
   }
@@ -689,14 +727,16 @@ export async function startVideoAudioSession(
     const t0 = Math.max(ctx.currentTime, w.start - 0.08);
     const t1 = Math.max(t0 + 0.05, w.end + 0.12);
     musicGain.gain.setValueAtTime(0.36, t0);
-    musicGain.gain.linearRampToValueAtTime(0.09, t0 + 0.08);
-    musicGain.gain.setValueAtTime(0.09, t1);
-    musicGain.gain.linearRampToValueAtTime(0.36, t1 + 0.18);
+    musicGain.gain.linearRampToValueAtTime(w.level, t0 + 0.08);
+    musicGain.gain.setValueAtTime(w.level, t1);
+    musicGain.gain.linearRampToValueAtTime(0.36, t1 + 0.22);
   }
 
   let stopped = false;
   return {
     stream: dest.stream,
+    activeCustomAudioCount,
+    failedCustomAudioCount,
     stop: () => {
       if (stopped) return;
       stopped = true;

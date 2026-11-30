@@ -82,7 +82,18 @@ export default function App() {
       const saved = localStorage.getItem(COMICS_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const filtered = parsed.filter(
+            (c: ComicItem) =>
+              c &&
+              c.id &&
+              c.id !== 'starter_rafu_folk_01' &&
+              c.id !== 'starter_rafu_folk_02'
+          );
+          if (filtered.length > 0) {
+            return [...STARTER_COMICS, ...filtered];
+          }
+        }
       }
     } catch {
       // ignore
@@ -143,12 +154,30 @@ export default function App() {
         ? (serverProjectsRes.projects as VideoItem[])
         : [];
       const mergedMap = new Map<string, VideoItem>();
-      [...vaultProjects, ...serverProjects, ...STARTER_VIDEOS].forEach((v) => {
-        if (v && v.id && !mergedMap.has(v.id)) {
+      const starterIds = new Set(STARTER_VIDEOS.map((s) => s.id));
+      const legacyStarterIds = new Set([
+        'vid_hybrid_cow_demo',
+        'vid_hybrid_cow_demo_v2',
+        'vid_stick_bathroom_rush',
+        'vid_stick_money_loan',
+        'vid_rain_karma',
+      ]);
+      [...vaultProjects, ...serverProjects].forEach((v) => {
+        if (!v || !v.id) return;
+        // Replace legacy stale builtin starter copies with upgraded 3-character STARTER_VIDEOS
+        if (legacyStarterIds.has(v.id) || starterIds.has(v.id)) return;
+        if (!mergedMap.has(v.id)) {
           mergedMap.set(v.id, v);
         }
       });
-      const mergedProjects = Array.from(mergedMap.values());
+      STARTER_VIDEOS.forEach((sv) => {
+        if (!mergedMap.has(sv.id)) {
+          mergedMap.set(sv.id, sv);
+        }
+      });
+      const mergedProjects = Array.from(mergedMap.values()).sort((a, b) =>
+        (b.createdAt || '').localeCompare(a.createdAt || '')
+      );
       if (mergedProjects.length > 0) {
         setVideos(mergedProjects);
         setActiveVideoId(mergedProjects[0].id);

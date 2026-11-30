@@ -9,6 +9,15 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import ffmpegStatic from 'ffmpeg-static';
+import {
+  detectMentionedActors,
+  getCharacterDisplayName,
+  normalizeScriptActors,
+  parseDialogueSpeaker,
+  resolveCanonicalCharacterId,
+  tryResolveActorId,
+  type CanonicalActorId,
+} from './src/lib/characterDictionary';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -29,8 +38,16 @@ const PUBLIC_AUDIO_BGM_DIR = path.resolve(__dirname, 'public', 'assets', 'audio'
 const PUBLIC_AUDIO_SFX_DIR = path.resolve(__dirname, 'public', 'assets', 'audio', 'sfx');
 
 const app = express();
-app.use(express.json({ limit: '35mb' }));
-app.use('/assets', express.static(path.resolve(__dirname, 'public', 'assets')));
+app.use(express.json({ limit: '45mb' }));
+app.use(
+  '/assets',
+  express.static(path.resolve(__dirname, 'public', 'assets'), {
+    maxAge: 0,
+    setHeaders: (res) => {
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+    },
+  })
+);
 
 const uploadVideo = multer({
   storage: multer.memoryStorage(),
@@ -39,7 +56,7 @@ const uploadVideo = multer({
 
 const uploadAsset = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 15 * 1024 * 1024 },
+  limits: { fileSize: 25 * 1024 * 1024 },
 });
 
 async function ensureDataDirs() {
@@ -283,6 +300,24 @@ interface HybridAssetMeta {
 
 const BUILTIN_ASSET_DEFS: HybridAssetMeta[] = [
   {
+    id: 'feild',
+    name: 'সবুজ মাঠ ও গাছপালা (PNG ব্যাকগ্রাউন্ড)',
+    keywords: ['মাঠ', 'ঘাস', 'খামার', 'চারণভূমি', 'field', 'feild', 'meadow', 'pasture', 'grass'],
+    category: 'background',
+    format: 'png',
+    source: 'builtin',
+    url: '/assets/backgrounds/feild.png',
+  },
+  {
+    id: 'village',
+    name: 'বাংলাদেশের গ্রাম ও কুঁড়েঘর (PNG ব্যাকগ্রাউন্ড)',
+    keywords: ['গ্রাম', 'রাস্তা', 'কুঁড়েঘর', 'বাড়ি', 'মেঠোপথ', 'village', 'rural', 'road'],
+    category: 'background',
+    format: 'png',
+    source: 'builtin',
+    url: '/assets/backgrounds/village.png',
+  },
+  {
     id: 'clear_day_sky',
     name: 'পরিষ্কার আকাশ ও মাঠ',
     keywords: ['পরিষ্কার আকাশ', 'আকাশ', 'রোদ', 'সবুজ মাঠ', 'ঘোরাঘুরি', 'clear sky', 'day', 'sunny'],
@@ -336,213 +371,229 @@ const BUILTIN_ASSET_DEFS: HybridAssetMeta[] = [
     source: 'builtin',
     url: '/assets/backgrounds/tea_stall_day.svg',
   },
+  // === COW (গরু) 8-Frame PNG Sprite Sheets ===
   {
-    id: 'cow_grass_eating',
-    name: 'গরু ঘাস খাচ্ছে (৮-ফ্রেম স্প্রাইট)',
-    keywords: ['গরু', 'গুরু', 'গাভী', 'ঘাস', 'খাচ্ছে', 'চরে', 'সবুজ মাঠ', 'শান্ত গরু', 'cow', 'cow grass eating', 'grazing', 'eat grass', 'idle'],
+    id: 'cow_eating',
+    name: 'গরু ঘাস খাচ্ছে (৮-ফ্রেম PNG)',
+    keywords: ['গরু', 'গুরু', 'গাভী', 'ঘাস', 'খাচ্ছে', 'চরে', 'শান্ত গরু', 'cow', 'cow eating', 'grazing', 'eat', 'idle'],
     category: 'sprite_actor',
-    format: 'svg_spritesheet',
+    format: 'png_spritesheet',
     source: 'builtin',
-    url: '/assets/actors/cow_grass_eating.svg',
+    url: '/assets/actors/cow_eating.png',
     cols: 4,
     rows: 2,
     frameCount: 8,
     fps: 7,
   },
   {
-    id: 'cow_mooing',
-    name: 'গরু ডাকছে / হাম্বা (৮-ফ্রেম স্প্রাইট)',
-    keywords: ['গরু ডাকছে', 'হাম্বা', 'হাম্বাআ', 'গরু কথা', 'ডাক', 'গরু', 'গুরু', 'cow mooing', 'moo', 'talking cow', 'speaking'],
+    id: 'cow_walk',
+    name: 'গরু হাঁটছে (৮-ফ্রেম PNG)',
+    keywords: ['গরু হাঁটা', 'গরু আসছে', 'গরু', 'গুরু', 'cow', 'cow walk', 'walk', 'walking'],
     category: 'sprite_actor',
-    format: 'svg_spritesheet',
+    format: 'png_spritesheet',
     source: 'builtin',
-    url: '/assets/actors/cow_mooing.svg',
+    url: '/assets/actors/cow_walk.png',
     cols: 4,
     rows: 2,
     frameCount: 8,
     fps: 8,
   },
   {
-    id: 'cow_attacking',
-    name: 'গরু তাড়া ও আক্রমণ (৮-ফ্রেম স্প্রাইট)',
-    keywords: ['গরু তাড়া', 'গরু আক্রমণ', 'গুতো', 'গুঁতো', 'তেড়ে', 'রাগান্বিত গরু', 'ধাক্কা', 'গরু', 'গুরু', 'cow attacking', 'charge', 'attack', 'butt', 'angry cow', 'chasing'],
+    id: 'cow_talking_mooing',
+    name: 'গরু ডাকছে / কথা বলছে (৮-ফ্রেম PNG)',
+    keywords: ['গরু ডাকছে', 'হাম্বা', 'হাম্বাআ', 'গরু কথা', 'ডাক', 'গরু', 'গুরু', 'cow', 'cow mooing', 'moo', 'talk', 'speaking'],
     category: 'sprite_actor',
-    format: 'svg_spritesheet',
+    format: 'png_spritesheet',
     source: 'builtin',
-    url: '/assets/actors/cow_attacking.svg',
+    url: '/assets/actors/cow_talking_mooing.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 8,
+  },
+  {
+    id: 'cow_angry',
+    name: 'গরু রেগে গেছে (৮-ফ্রেম PNG)',
+    keywords: ['রাগান্বিত গরু', 'গরু রাগ', 'গুঁতো', 'তেড়ে', 'গরু', 'cow', 'cow angry', 'angry', 'mad'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/cow_angry.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 8,
+  },
+  {
+    id: 'cow_run',
+    name: 'গরু দৌড়াচ্ছে / তাড়া করছে (৮-ফ্রেম PNG)',
+    keywords: ['গরু দৌড়', 'গরু তাড়া', 'গরু আক্রমণ', 'দৌড়ানি', 'তাড়া', 'গরু', 'cow', 'cow run', 'run', 'chase', 'attack'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/cow_run.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 10,
+  },
+  {
+    id: 'cow_sit_lie_down',
+    name: 'গরু বসে / শুয়ে আছে (৮-ফ্রেম PNG)',
+    keywords: ['গরু বসা', 'গরু শুয়ে', 'বিশ্রাম', 'ঘুম', 'গরু', 'cow', 'cow sit', 'sit', 'lie', 'rest', 'sleep'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/cow_sit_lie_down.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 6,
+  },
+  // === GOAT (ছাগল) 8-Frame PNG Sprite Sheets ===
+  {
+    id: 'goat_eating',
+    name: 'ছাগল ঘাস খাচ্ছে (৮-ফ্রেম PNG)',
+    keywords: ['ছাগল খাচ্ছে', 'ছাগল ঘাস', 'ছাগল', 'খাসি', 'goat', 'goat eating', 'eat', 'grazing'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/goat_eating.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 7,
+  },
+  {
+    id: 'goat_walk',
+    name: 'ছাগল হাঁটছে (৮-ফ্রেম PNG)',
+    keywords: ['ছাগল হাঁটা', 'ছাগল', 'খাসি', 'বকরি', 'goat', 'goat walk', 'walk', 'idle'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/goat_walk.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 8,
+  },
+  {
+    id: 'goat_talking',
+    name: 'ছাগল ডাকছে / কথা বলছে (৮-ফ্রেম PNG)',
+    keywords: ['ছাগল কথা', 'মে-এ্যা', 'ডাক', 'ছাগল', 'goat', 'goat talking', 'talk', 'bleat'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/goat_talking.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 8,
+  },
+  {
+    id: 'goat_angry',
+    name: 'ছাগল রেগে গেছে (৮-ফ্রেম PNG)',
+    keywords: ['ছাগল রাগ', 'গুঁতো', 'ছাগল', 'goat', 'goat angry', 'angry', 'mad'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/goat_angry.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 8,
+  },
+  {
+    id: 'goat_run',
+    name: 'ছাগল দৌড়াচ্ছে / তাড়া করছে (৮-ফ্রেম PNG)',
+    keywords: ['ছাগল দৌড়', 'ছাগল পালাচ্ছে', 'ছাগল তাড়া', 'ছাগল', 'goat', 'goat run', 'run', 'chase', 'flee'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/goat_run.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 10,
+  },
+  {
+    id: 'goat_scared',
+    name: 'ছাগল ভয় পেয়েছে (৮-ফ্রেম PNG)',
+    keywords: ['ছাগল ভয়', 'চমকে', 'ছাগল', 'goat', 'goat scared', 'scared', 'shocked'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/goat_scared.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 8,
+  },
+  {
+    id: 'goat_sit_lie_down',
+    name: 'ছাগল বসে / শুয়ে আছে (৮-ফ্রেম PNG)',
+    keywords: ['ছাগল বসা', 'ছাগল শুয়ে', 'বিশ্রাম', 'ছাগল', 'goat', 'goat sit', 'sit', 'lie', 'rest'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/goat_sit_lie_down.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 6,
+  },
+  // === FARHAN (ফারহান) 8-Frame PNG Sprite Sheets ===
+  {
+    id: 'farhan_walk',
+    name: 'ফারহান হাঁটছে ও কথা বলছে (৮-ফ্রেম PNG)',
+    keywords: ['ফারহান', 'ফারহান ভাই', 'ছেলে', 'হাঁটা', 'কথা', 'গান', 'farhan', 'farhan walk', 'walk', 'talk', 'boy'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/farhan_walk.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 8,
+  },
+  {
+    id: 'farhan_run',
+    name: 'ফারহান দৌড়াচ্ছে / পালাচ্ছে (৮-ফ্রেম PNG)',
+    keywords: ['ফারহান দৌড়', 'ফারহান পালাচ্ছে', 'পালা', 'দৌড়ে', 'ভাগ', 'ফারহান', 'farhan', 'farhan run', 'run', 'flee', 'escape'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/farhan_run.png',
+    cols: 4,
+    rows: 2,
+    frameCount: 8,
+    fps: 10,
+  },
+  {
+    id: 'farhan_jump',
+    name: 'ফারহান লাফ দিচ্ছে / পড়ে যাচ্ছে (৮-ফ্রেম PNG)',
+    keywords: ['ফারহান লাফ', 'পড়ে', 'লাফ', 'ফারহান', 'farhan', 'farhan jump', 'jump', 'fall', 'trip'],
+    category: 'sprite_actor',
+    format: 'png_spritesheet',
+    source: 'builtin',
+    url: '/assets/actors/farhan_jump.png',
     cols: 4,
     rows: 2,
     frameCount: 8,
     fps: 9,
   },
   {
-    id: 'tiger_walk_roar',
-    name: 'বাঘ হাঁটছে ও গর্জন (৮-ফ্রেম স্প্রাইট)',
-    keywords: ['বাঘ', 'রয়েল বেঙ্গল', 'বাঘ মামা', 'হালুম', 'গর্জন', 'হাঁটছে', 'জঙ্গল', 'বন', 'tiger', 'tiger walk roar', 'roar', 'walk', 'jungle'],
+    id: 'farhan_scared_surprised',
+    name: 'ফারহান ভয় / অবাক হয়েছে (৮-ফ্রেম PNG)',
+    keywords: ['ভয়', 'চমকে', 'অবাক', 'আতঙ্ক', 'কান্না', 'ফারহান ভয়', 'ফারহান', 'farhan', 'farhan scared', 'scared', 'surprised', 'shocked'],
     category: 'sprite_actor',
-    format: 'svg_spritesheet',
+    format: 'png_spritesheet',
     source: 'builtin',
-    url: '/assets/actors/tiger_walk_roar.svg',
+    url: '/assets/actors/farhan_scared_surprised.png',
     cols: 4,
     rows: 2,
     frameCount: 8,
     fps: 8,
-  },
-  {
-    id: 'tiger_run_attack',
-    name: 'বাঘ দৌড় ও ঝাঁপ (৮-ফ্রেম স্প্রাইট)',
-    keywords: ['বাঘ দৌড়', 'বাঘ তাড়া', 'বাঘ আক্রমণ', 'ঝাঁপ', 'শিকার', 'ভয়ানক বাঘ', 'বাঘ', 'tiger run attack', 'tiger run', 'tiger attack', 'chase', 'pounce', 'running tiger'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/tiger_run_attack.svg',
-    cols: 4,
-    rows: 2,
-    frameCount: 8,
-    fps: 10,
-  },
-  {
-    id: 'rafu_walk_talk',
-    name: 'রাফু হাঁটা ও কথা বলা (৮-ফ্রেম স্প্রাইট)',
-    keywords: ['রাফু', 'রফু', 'রফু ভাই', 'ছেলে', 'হাঁটা', 'কথা', 'বন্ধু', 'rafu', 'rofu', 'rafu walk talk', 'walk', 'talk', 'boy'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/rafu_walk_talk.svg',
-    cols: 4,
-    rows: 2,
-    frameCount: 8,
-    fps: 8,
-  },
-  {
-    id: 'rafu_running_away',
-    name: 'রাফু ভয়ে দৌড়ে পালাচ্ছে (৮-ফ্রেম স্প্রাইট)',
-    keywords: ['রাফু পালাচ্ছে', 'রফু পালাচ্ছে', 'রাফু দৌড়', 'রফু দৌড়', 'পালা', 'দৌড়ে', 'ভাগ', 'রাফু', 'রফু', 'rafu running away', 'running away', 'flee', 'escape', 'run'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/rafu_running_away.svg',
-    cols: 4,
-    rows: 2,
-    frameCount: 8,
-    fps: 10,
-  },
-  {
-    id: 'rafu_scared',
-    name: 'রাফু / ছেলে ভয় পেয়েছে (৮-ফ্রেম স্প্রাইট)',
-    keywords: ['ভয়', 'চমকে', 'আতঙ্ক', 'কান্না', 'ভীত', 'ছেলে ভয়', 'রাফু ভয়', 'রফু ভয়', 'rafu scared', 'boy scared', 'scared', 'shocked', 'afraid', 'panicked', 'crying', 'rafu'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/rafu_scared.svg',
-    cols: 4,
-    rows: 2,
-    frameCount: 8,
-    fps: 8,
-  },
-  {
-    id: 'dog',
-    name: 'রাস্তার কুকুর (৪-ফ্রেম স্প্রাইট)',
-    keywords: ['কুকুর', 'কুকুরের তাড়া', 'ঘেউ', 'পাগলা কুকুর', 'dog', 'puppy'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/dog.svg',
-    cols: 4,
-    rows: 1,
-    frameCount: 4,
-    fps: 8,
-  },
-  {
-    id: 'goat',
-    name: 'ছাগল (৪-ফ্রেম স্প্রাইট)',
-    keywords: ['ছাগল', 'খাসি', 'গুতো', 'goat'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/goat.svg',
-    cols: 4,
-    rows: 1,
-    frameCount: 4,
-    fps: 7,
-  },
-  {
-    id: 'rickshaw',
-    name: 'রিকশা (৪-ফ্রেম স্প্রাইট)',
-    keywords: ['রিকশা', 'রিক্সা', 'ভ্যান', 'গাড়ি', 'rickshaw'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/rickshaw.svg',
-    cols: 4,
-    rows: 1,
-    frameCount: 4,
-    fps: 8,
-  },
-  {
-    id: 'auto_cng',
-    name: 'সিএনজি অটোরিকশা (৪-ফ্রেম স্প্রাইট)',
-    keywords: ['সিএনজি', 'অটো', 'টেম্পু', 'cng', 'auto'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/auto_cng.svg',
-    cols: 4,
-    rows: 1,
-    frameCount: 4,
-    fps: 8,
-  },
-  {
-    id: 'crow',
-    name: 'কাক / পাখি (৪-ফ্রেম স্প্রাইট)',
-    keywords: ['কাক', 'পাখি', 'উড়ে', 'crow', 'bird'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/crow.svg',
-    cols: 4,
-    rows: 1,
-    frameCount: 4,
-    fps: 8,
-  },
-  {
-    id: 'cat',
-    name: 'বিড়াল (৪-ফ্রেম স্প্রাইট)',
-    keywords: ['বিড়াল', 'মিনি', 'মিউ', 'cat', 'kitty'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/cat.svg',
-    cols: 4,
-    rows: 1,
-    frameCount: 4,
-    fps: 7,
-  },
-  {
-    id: 'cow',
-    name: 'দেশি গরু পুরনো (৪-ফ্রেম স্প্রাইট)',
-    keywords: ['গরু পুরনো', 'cow legacy'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/cow.svg',
-    cols: 4,
-    rows: 1,
-    frameCount: 4,
-    fps: 6,
-  },
-  {
-    id: 'tiger',
-    name: 'রয়েল বেঙ্গল বাঘ পুরনো (৪-ফ্রেম স্প্রাইট)',
-    keywords: ['বাঘ পুরনো', 'tiger legacy'],
-    category: 'sprite_actor',
-    format: 'svg_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/tiger.svg',
-    cols: 4,
-    rows: 1,
-    frameCount: 4,
-    fps: 7,
   },
 ];
 
@@ -1123,42 +1174,136 @@ const CATEGORY_POOL = [
 ];
 
 app.post('/api/generate-comic', async (req, res) => {
+  const {
+    category = 'auto',
+    languageMode = 'bangla',
+    layout = 'auto',
+    paperTheme = 'studio_white',
+    customHint = '',
+  } = req.body ?? {};
+
+  const chosenCategory =
+    category === 'auto'
+      ? CATEGORY_POOL[Math.floor(Math.random() * CATEGORY_POOL.length)]
+      : String(category);
+  const chosenLayout = ['1-panel', '2-panel', '3-panel', '4-panel'].includes(String(layout))
+    ? String(layout)
+    : '2-panel';
+  const panelCount = parseInt(chosenLayout, 10) || 2;
+  const chosenTheme = [
+    'cream_sketch',
+    'studio_white',
+    'notebook_grid',
+    'sunny_tint',
+    'chalk_mint',
+  ].includes(String(paperTheme))
+    ? String(paperTheme)
+    : 'studio_white';
+
+  const buildLocalFallbackComic = () => {
+    const normalizedHint = normalizeScriptActors(String(customHint || '').trim());
+    const actors = detectMentionedActors(normalizedHint);
+    const cast: CanonicalActorId[] =
+      actors.length >= 2
+        ? actors.slice(0, 2)
+        : actors.length === 1
+          ? [actors[0], actors[0] === 'farhan' ? 'cow' : 'farhan']
+          : ['farhan', 'cow'];
+
+    const lines = normalizedHint
+      ? normalizedHint
+          .split(/[\n।!?]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+
+    const panels = Array.from({ length: panelCount }, (_, idx) => {
+      const line = lines[idx] || '';
+      const parsed = parseDialogueSpeaker(line);
+      const a0 = cast[0];
+      const a1 = cast[1] || (a0 === 'farhan' ? 'goat' : 'farhan');
+      const speech0 =
+        parsed.hasSpeakerPrefix && parsed.speakerId === a0
+          ? parsed.spokenText
+          : idx === 0
+            ? line || (a0 === 'cow' ? 'হাম্বাআ! আজকের ঘাস দারুণ!' : a0 === 'goat' ? 'মে-এ্যা! দেখো তো!' : 'আরে, আজ তো দারুণ দিন!')
+            : a0 === 'farhan'
+              ? 'ওরে বাবা! এটা কী হলো!'
+              : a0 === 'cow'
+                ? 'হাম্বাআআ!'
+                : 'মে-এ্যা-এ্যা!';
+      const speech1 =
+        parsed.hasSpeakerPrefix && parsed.speakerId === a1
+          ? parsed.spokenText
+          : idx === panelCount - 1
+            ? a1 === 'cow'
+              ? 'হাম্বা! একদম চুপ!'
+              : a1 === 'goat'
+                ? 'মে-এ্যা-এ্যা! পালাও ভাই!'
+                : 'আর আসব না রে বাবা!'
+            : a1 === 'goat'
+              ? 'মে-এ্যা! মজা হচ্ছে!'
+              : a1 === 'cow'
+                ? 'হাম্বা!'
+                : 'দারুণ ব্যাপার!';
+
+      return {
+        panelIndex: idx,
+        captionTop: line ? line.slice(0, 50) : idx === 0 ? 'মাঠের ধারে' : 'তারপর যা হলো...',
+        sceneProp: idx === panelCount - 1 ? 'exclamation' : 'none',
+        moodFx: idx === panelCount - 1 ? 'sweat' : 'sparkles',
+        characters: [
+          {
+            id: a0,
+            name: getCharacterDisplayName(a0),
+            side: 'left',
+            expression: idx === panelCount - 1 ? 'shocked' : 'happy',
+            pose: idx === panelCount - 1 ? 'hands_up' : 'standing',
+            speech: speech0.slice(0, 56),
+          },
+          {
+            id: a1,
+            name: getCharacterDisplayName(a1),
+            side: 'right',
+            expression: idx === panelCount - 1 ? 'angry' : 'laughing',
+            pose: idx === panelCount - 1 ? 'pointing' : 'standing',
+            speech: speech1.slice(0, 56),
+          },
+        ],
+      };
+    });
+
+    const titleText =
+      normalizedHint.slice(0, 36).trim() ||
+      `${getCharacterDisplayName(cast[0])} ও ${getCharacterDisplayName(cast[1])}-এর মজার কাণ্ড!`;
+
+    return {
+      id: `rf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      title: titleText,
+      category: chosenCategory,
+      layout: chosenLayout,
+      paperTheme: chosenTheme,
+      panels,
+      fbCaption: `${titleText} 😂 #FarhanCowGoat #BanglaCartoon`,
+      createdAt: new Date().toISOString(),
+      seed: Math.floor(Math.random() * 900000) + 100000,
+    };
+  };
+
   try {
-    const {
-      category = 'auto',
-      languageMode = 'bangla',
-      layout = 'auto',
-      paperTheme = 'studio_white',
-      customHint = '',
-    } = req.body ?? {};
-
-    const chosenCategory =
-      category === 'auto'
-        ? CATEGORY_POOL[Math.floor(Math.random() * CATEGORY_POOL.length)]
-        : String(category);
-    const chosenLayout = ['1-panel', '2-panel', '3-panel', '4-panel'].includes(String(layout))
-      ? String(layout)
-      : '2-panel';
-    const panelCount = parseInt(chosenLayout, 10) || 2;
-    const chosenTheme = [
-      'cream_sketch',
-      'studio_white',
-      'notebook_grid',
-      'sunny_tint',
-      'chalk_mint',
-    ].includes(String(paperTheme))
-      ? String(paperTheme)
-      : 'studio_white';
-
     const langRule =
       languageMode === 'banglish'
         ? 'Write witty Bangladeshi Banglish (Bengali words in English letters).'
         : 'Write natural, witty Bangladeshi colloquial Bengali (বাংলা).';
 
     const ai = getGeminiClient();
-    const prompt = `Create a ${panelCount}-panel 100% original copyright-free Bengali stick-figure comic strip for "@@RAFU FOLK@@".
+    const prompt = `Create a ${panelCount}-panel 100% original copyright-free Bengali cartoon comic strip using STRICTLY ONLY these 3 characters:
+1. "farhan" -> ফারহান (Farhan)
+2. "cow" -> গরু (Cow)
+3. "goat" -> ছাগল (Goat)
+NEVER introduce any other characters!
 Category: ${chosenCategory}.
-${customHint ? `Topic hint: "${String(customHint).trim()}".` : ''}
+${customHint ? `Topic hint: "${normalizeScriptActors(String(customHint).trim())}".` : ''}
 ${langRule}
 Keep speeches short (max 42 characters). Write an engaging Facebook caption with 2-3 hashtags.`;
 
@@ -1166,7 +1311,7 @@ Keep speeches short (max 42 characters). Write an engaging Facebook caption with
       ai,
       contents: prompt,
       systemInstruction:
-        'You are a viral Bengali stick-figure comic writer for "@@RAFU FOLK@@". Return strictly valid JSON.',
+        'You are a viral Bengali cartoon comic writer. Strictly cast ONLY from the 3 characters: farhan (ফারহান), cow (গরু), goat (ছাগল). Return strictly valid JSON.',
       responseSchema: {
         type: Type.OBJECT,
         properties: {
@@ -1216,7 +1361,7 @@ Keep speeches short (max 42 characters). Write an engaging Facebook caption with
                     properties: {
                       id: {
                         type: Type.STRING,
-                        enum: ['rafu', 'folk', 'boss', 'chacha', 'friend'],
+                        enum: ['farhan', 'cow', 'goat'],
                       },
                       name: { type: Type.STRING },
                       side: { type: Type.STRING, enum: ['left', 'right', 'center'] },
@@ -1265,24 +1410,40 @@ Keep speeches short (max 42 characters). Write an engaging Facebook caption with
 
     const rawText = response.text?.trim();
     if (!rawText) {
-      return res.status(502).json({ error: 'AI থেকে খালি উত্তর এসেছে। আবার চেষ্টা করুন।' });
+      return res.json(buildLocalFallbackComic());
     }
     const parsed = JSON.parse(rawText);
+    const sanitizedPanels = (Array.isArray(parsed.panels) ? parsed.panels : [])
+      .slice(0, panelCount)
+      .map((p: Record<string, unknown>, idx: number) => ({
+        ...p,
+        panelIndex: idx,
+        characters: (Array.isArray(p.characters) ? p.characters : []).map(
+          (c: Record<string, unknown>) => {
+            const cid = resolveCanonicalCharacterId(String(c?.id || c?.name || 'farhan'));
+            return {
+              ...c,
+              id: cid,
+              name: getCharacterDisplayName(cid),
+            };
+          }
+        ),
+      }));
+
     return res.json({
       id: `rf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      title: String(parsed.title || 'রাফু ও ফোকের কাণ্ড'),
+      title: String(parsed.title || 'ফারহান, গরু ও ছাগলের কাণ্ড'),
       category: chosenCategory,
       layout: chosenLayout,
       paperTheme: chosenTheme,
-      panels: Array.isArray(parsed.panels) ? parsed.panels.slice(0, panelCount) : [],
+      panels: sanitizedPanels,
       fbCaption: String(parsed.fbCaption || 'কার সাথে এমন হয়েছে? কমেন্টে জানান!'),
       createdAt: new Date().toISOString(),
       seed: Math.floor(Math.random() * 900000) + 100000,
     });
   } catch (err) {
-    const friendly = formatFriendlyGeminiError(err);
-    console.error('Generate comic error:', err);
-    return res.status(friendly.httpStatus).json({ error: friendly.message });
+    console.warn('Generate comic AI fallback triggered:', err instanceof Error ? err.message : err);
+    return res.json(buildLocalFallbackComic());
   }
 });
 
@@ -1311,6 +1472,7 @@ app.post('/api/generate-video', async (req, res) => {
       clientCustomAssets = [],
       selectedSongAssetId = 'auto',
       selectedBgmAssetId = 'auto',
+      songPlayMode = 'singing_scenes',
     } = req.body ?? {};
 
     const safeAspect = aspectRatio === '1:1' ? '1:1' : '9:16';
@@ -1411,16 +1573,21 @@ app.post('/api/generate-video', async (req, res) => {
     ) => {
       const songPool = hybridCatalog.filter((a) => a.category === 'audio_song');
       const bgmPool = hybridCatalog.filter((a) => a.category === 'audio_bgm');
+      const uploadedSongs = songPool.filter((a) => a.source === 'uploaded');
+      const uploadedBgms = bgmPool.filter((a) => a.source === 'uploaded');
       let chosenMusicStyle = currentMusicStyle;
 
       const safeSongPickId =
         typeof selectedSongAssetId === 'string' ? selectedSongAssetId.trim() : 'auto';
       const safeBgmPickId =
         typeof selectedBgmAssetId === 'string' ? selectedBgmAssetId.trim() : 'auto';
+      const playWholeVideo = songPlayMode === 'whole_video';
+      const contextLower = fullTextContext.toLowerCase();
+      const scriptHasSingingCue = /(sing|গান|গাই|সুর|গুনগুন|song|music)/.test(contextLower);
 
       if (
         (!chosenMusicStyle || chosenMusicStyle === 'cinematic_parody') &&
-        /(গান|গাই|সুর|বাঁশি|দোতারা|মাঠ|গ্রাম|মেঠো|ফোক|folk)/.test(fullTextContext.toLowerCase())
+        /(গান|গাই|সুর|বাঁশি|দোতারা|মাঠ|গ্রাম|মেঠো|ফোক|folk)/.test(contextLower)
       ) {
         chosenMusicStyle = 'folk';
       }
@@ -1436,9 +1603,11 @@ app.post('/api/generate-video', async (req, res) => {
       } else {
         matchedBgm =
           matchBestAudioAsset('audio_bgm', fullTextContext) ||
-          (/(গান|সুর|ফোক|গ্রাম|মাঠ|folk)/.test(fullTextContext.toLowerCase())
-            ? bgmPool.find((a) => a.source === 'uploaded') || bgmPool[0]
-            : undefined);
+          (uploadedBgms.length === 1
+            ? uploadedBgms[0]
+            : /(গান|সুর|ফোক|গ্রাম|মাঠ|folk)/.test(contextLower)
+              ? bgmPool.find((a) => a.source === 'uploaded') || bgmPool[0]
+              : undefined);
       }
 
       const forcedSong =
@@ -1447,18 +1616,34 @@ app.post('/api/generate-video', async (req, res) => {
             songPool.find((a) => a.id === safeSongPickId)
           : undefined;
       const explicitContextSong = matchBestAudioAsset('audio_song', fullTextContext);
-      const latestSongFallback =
-        songPool.find((a) => a.source === 'uploaded') || songPool[0];
+      const latestSongFallback = uploadedSongs[0] || songPool[0];
+      const autoMatchedSong =
+        safeSongPickId === 'auto'
+          ? explicitContextSong ||
+            (scriptHasSingingCue || uploadedSongs.length === 1 ? latestSongFallback : undefined)
+          : undefined;
+      const targetSong = safeSongPickId === 'none' ? undefined : forcedSong || autoMatchedSong;
 
       let attachedSongAny = false;
+      let attachedSongId: string | undefined;
       let attachedSongName: string | undefined;
 
-      for (const sc of sceneList) {
+      // If user chose "whole_video" song mode (and didn't override BGM manually), loop song cleanly across full video
+      if (playWholeVideo && targetSong && (!matchedBgm || safeBgmPickId === 'auto')) {
+        matchedBgm = targetSong;
+        attachedSongAny = true;
+        attachedSongId = targetSong.id;
+        attachedSongName = targetSong.name;
+      }
+
+      for (let sIdx = 0; sIdx < sceneList.length; sIdx++) {
+        const sc = sceneList[sIdx];
         const scCaption = String(sc.captionTop || '');
         const chars = Array.isArray(sc.characters)
           ? (sc.characters as Array<Record<string, unknown>>)
           : [];
-        for (const ch of chars) {
+        for (let cIdx = 0; cIdx < chars.length; cIdx++) {
+          const ch = chars[cIdx];
           if (ch.customAudioUrl || ch.customAudioDataUrl || ch.customAudioAssetId) {
             attachedSongAny = true;
             continue;
@@ -1468,22 +1653,31 @@ app.post('/api/generate-video', async (req, res) => {
           const nameLow = String(ch.name || '').toLowerCase();
           const charQuery = `${nameLow} ${actionLow} ${speechLow} ${scCaption}`;
 
+          const isAngryOrChaseOrAnimalAction =
+            /(chas|flee|charge|roar|attack|scared|scream|angry|cry|moo|bleat)/.test(actionLow) ||
+            /(angry|shocked|crying)/.test(String(ch.expression || '').toLowerCase());
+          const hasNonSingingDialogue =
+            speechLow.length > 0 &&
+            /(নষ্ট|দাঁড়া|পালা|বাঁচাও|হাম্বা|মে-|ম্যা|মেঁ|moo|bleat)/.test(speechLow);
+          const charActionIsSinging = /\bsing(?:ing|s)?\b|গান|গাই|সুর|গুনগুন/.test(actionLow);
+
           if (
-            safeSongPickId !== 'none' &&
-            /(sing|গান|গাই|সুর|গুনগুন)/.test(`${actionLow} ${scCaption} ${speechLow}`)
+            !playWholeVideo &&
+            targetSong &&
+            !isAngryOrChaseOrAnimalAction &&
+            !hasNonSingingDialogue &&
+            (charActionIsSinging ||
+              (sIdx <= 1 &&
+                cIdx === 0 &&
+                scriptHasSingingCue &&
+                /(walk|idle|happy)/.test(actionLow)))
           ) {
-            const matchedSong =
-              forcedSong ||
-              matchBestAudioAsset('audio_song', `${speechLow} ${scCaption} ${fullTextContext}`) ||
-              explicitContextSong ||
-              latestSongFallback;
-            if (matchedSong) {
-              if (matchedSong.url) ch.customAudioUrl = matchedSong.url;
-              ch.customAudioAssetId = matchedSong.id;
-              attachedSongAny = true;
-              attachedSongName = matchedSong.name;
-              continue;
-            }
+            if (targetSong.url) ch.customAudioUrl = targetSong.url;
+            ch.customAudioAssetId = targetSong.id;
+            attachedSongAny = true;
+            attachedSongId = targetSong.id;
+            attachedSongName = targetSong.name;
+            continue;
           }
 
           const matchedSfx = matchBestAudioAsset('audio_sfx', charQuery);
@@ -1494,18 +1688,17 @@ app.post('/api/generate-video', async (req, res) => {
         }
       }
 
-      // If user explicitly picked a song in Studio OR mentioned a song name/keyword in the script
-      // without triggering an explicit 'singing' action, attach it cleanly to Scene 0 lead character
-      const fallbackDirectSong = forcedSong || (safeSongPickId === 'auto' ? explicitContextSong : undefined);
-      if (!attachedSongAny && fallbackDirectSong && sceneList.length > 0) {
+      // If user picked/uploaded a song and it still didn't hit a singing beat (e.g. non-singing story), attach cleanly to Scene 0 lead
+      if (!playWholeVideo && !attachedSongAny && targetSong && sceneList.length > 0) {
         const firstScene = sceneList[0];
         const firstChars = Array.isArray(firstScene?.characters)
           ? (firstScene.characters as Array<Record<string, unknown>>)
           : [];
         if (firstChars.length > 0) {
-          if (fallbackDirectSong.url) firstChars[0].customAudioUrl = fallbackDirectSong.url;
-          firstChars[0].customAudioAssetId = fallbackDirectSong.id;
-          attachedSongName = fallbackDirectSong.name;
+          if (targetSong.url) firstChars[0].customAudioUrl = targetSong.url;
+          firstChars[0].customAudioAssetId = targetSong.id;
+          attachedSongId = targetSong.id;
+          attachedSongName = targetSong.name;
         }
       }
 
@@ -1514,39 +1707,41 @@ app.post('/api/generate-video', async (req, res) => {
         customBgmUrl: matchedBgm?.url || undefined,
         customBgmAssetId: matchedBgm?.id || undefined,
         customBgmName: matchedBgm?.name || undefined,
+        attachedSongId,
         attachedSongName,
       };
     };
 
     // =========================================================================
-    // ZERO-COST, 503-FREE LOCAL RULE-BASED SCRIPT CHOREOGRAPHER (mode = 'local_script')
+    // ZERO-COST, ZERO-BLOCKER 3-ACTOR LOCAL SCRIPT DIRECTOR (cow / goat / farhan)
     // =========================================================================
-    if (isLocalScriptMode) {
+    const buildLocalVideoFromScript = (sourceScript: string, sourceHint = '') => {
       const spriteCatalog = hybridCatalog.filter((a) => a.category === 'sprite_actor');
       const bgCatalog = hybridCatalog.filter((a) => a.category === 'background');
 
-      const normalizeBn = (s: string) =>
-        s
-          .replace(/রফু/g, 'রাফু')
+      const normalizeScript = (s: string) =>
+        normalizeScriptActors(s)
           .replace(/হাঠতে/g, 'হাঁটতে')
           .replace(/গুতু/g, 'গুঁতো')
           .replace(/দোড়ানি/g, 'দৌড়ানি')
+          .replace(/একটি\s+গুরু/g, 'একটি গরু')
           .replace(/(মাঠ|ঘাস|হাম্বা|গুঁতো|গরু|তাড়া)([^।!?\n]{0,45})গুরু/g, '$1$2গরু')
           .replace(/গুরু([^।!?\n]{0,45})(মাঠ|ঘাস|হাম্বা|গুঁতো|তাড়া|দৌড়ানি|পাশে)/g, 'গরু$1$2')
-          .replace(/একটি\s+গুরু/g, 'একটি গরু')
           .replace(/\s+/g, ' ')
           .trim();
 
-      const cleanedDisplayScript = rawUserScript
+      const cleanedDisplayScript = normalizeScriptActors(sourceScript || sourceHint || 'ফারহান, গরু ও ছাগল সবুজ মাঠে আড্ডা দিচ্ছে')
         .replace(/গুতু/g, 'গুঁতো')
         .replace(/দোড়ানি/g, 'দৌড়ানি')
         .replace(/হাঠতে/g, 'হাঁটতে')
         .trim();
-      const normFull = normalizeBn(cleanedDisplayScript);
+      const normFull = normalizeScript(cleanedDisplayScript);
       const normLow = normFull.toLowerCase();
 
-      const pickBgId = (clause: string, fallbackBg = 'clear_day_sky'): string => {
+      const pickBgId = (clause: string, fallbackBg = 'feild'): string => {
         const q = `${clause} ${normLow}`.toLowerCase();
+        const mentionsMeadow = /(মাঠ|ঘাস|চারণ|field|feild|meadow|grass)/.test(q);
+        const mentionsVillageHut = /(গ্রাম|বাড়ি|কুঁড়েঘর|রাস্তা|মেঠোপথ|village|rural|road)/.test(q);
         let bestId = '';
         let bestScore = 0;
         for (const bg of bgCatalog) {
@@ -1557,86 +1752,46 @@ app.post('/api/generate-video', async (req, res) => {
             if (k.length >= 2 && clause.toLowerCase().includes(k)) score += 6;
             else if (k.length >= 2 && q.includes(k)) score += 3;
           }
+          if (bg.id === 'feild' && mentionsMeadow && !mentionsVillageHut) {
+            score += 7;
+          }
+          if (bg.id === 'village' && mentionsVillageHut) {
+            score += 6;
+          }
           if (score > bestScore) {
             bestScore = score;
             bestId = bg.id;
           }
         }
         if (bestId) return bestId;
-        if (/(মাঠ|ঘাস|চারণ)/.test(q)) return 'field_meadow';
-        if (/(রাস্তা|পথ|গ্রাম)/.test(q)) return 'village_road';
-        if (/(নদী|পুকুর|নৌকা)/.test(q)) return 'river_ghat';
-        if (/(বাজার|হাট|দোকান)/.test(q)) return 'bazar_street';
-        if (/(চা|টং)/.test(q)) return 'tea_stall_day';
+        if (mentionsMeadow) return 'feild';
+        if (mentionsVillageHut) return 'village';
+        if (/(নদী|পুকুর|নৌকা|river|boat)/.test(q)) return 'river_ghat';
+        if (/(বাজার|হাট|দোকান|bazar|market)/.test(q)) return 'bazar_street';
+        if (/(চা|টং|tea)/.test(q)) return 'tea_stall_day';
         return fallbackBg;
       };
 
       const findCatalogSprite = (id: string) =>
         spriteCatalog.find((s) => s.id.toLowerCase() === id.toLowerCase());
 
-      // Detect participating actors in script
-      const hasRafu = /(রাফু|রফু|rafu|rofu|ছেলে)/.test(normLow);
-      const hasCow = /(গরু|গাভী|ষাঁড়|হাম্বা|cow)/.test(normLow);
-      const hasTiger = /(বাঘ|হালুম|tiger)/.test(normLow);
-      const hasDog = /(কুকুর|ঘেউ|dog)/.test(normLow);
-      const hasGoat = /(ছাগল|খাসি|goat)/.test(normLow);
-      const hasCat = /(বিড়াল|মিউ|cat)/.test(normLow);
-      const hasCrow = /(কাক|পাখি|crow)/.test(normLow);
-      const hasFolk = /(ফোক|folk)/.test(normLow);
-      const hasChacha = /(চাচা|chacha)/.test(normLow);
-
-      // Also detect any user-uploaded / folder custom sprites mentioned in the script
+      // Detect ONLY the 3 canonical actors present in script
+      const mentionedActors = detectMentionedActors(cleanedDisplayScript);
       const customMatchedSprites = spriteCatalog.filter((sp) => {
         if (sp.source === 'builtin') return false;
         const keys = [sp.id, sp.name, ...sp.keywords].map((k) => k.toLowerCase().trim());
         return keys.some((k) => k.length >= 2 && normLow.includes(k));
       });
 
-      const primaryHumanName = hasRafu ? 'রাফু' : hasFolk ? 'ফোক' : hasChacha ? 'চাচা' : 'রাফু';
-      const isRafuSprite = hasRafu || (!hasFolk && !hasChacha && customMatchedSprites.length === 0);
+      const activeActors: CanonicalActorId[] =
+        mentionedActors.length > 0 ? mentionedActors : ['farhan'];
 
-      const makeRafuChar = (opts: {
-        spriteId: 'rafu_walk_talk' | 'rafu_scared' | 'rafu_running_away';
-        action: string;
-        expression: string;
-        speech?: string;
-        voiceEffect?: string;
-        side?: 'left' | 'right' | 'center';
-        keyframes: Array<Record<string, unknown>>;
-      }): Record<string, unknown> => {
-        if (isRafuSprite && findCatalogSprite(opts.spriteId)) {
-          return {
-            id: 'rafu',
-            name: primaryHumanName,
-            kind: 'sprite_actor',
-            spriteAssetId: opts.spriteId,
-            side: opts.side || 'left',
-            expression: opts.expression,
-            action: opts.action,
-            prop: 'none',
-            voiceEffect: opts.voiceEffect || 'normal',
-            speech: opts.speech || '',
-            keyframes: opts.keyframes,
-          };
-        }
-        return {
-          id: hasFolk ? 'folk' : hasChacha ? 'chacha' : 'rafu',
-          name: primaryHumanName,
-          kind: 'human_rig',
-          outfitStyle: hasChacha ? 'lungi_panjabi' : 'casual',
-          side: opts.side || 'left',
-          expression: opts.expression,
-          action: opts.action,
-          prop: 'none',
-          voiceEffect: opts.voiceEffect || 'normal',
-          speech: opts.speech || '',
-          keyframes: opts.keyframes,
-        };
-      };
+      const hasFarhan = activeActors.includes('farhan');
+      const hasCow = activeActors.includes('cow');
+      const hasGoat = activeActors.includes('goat');
 
-      const makeAnimalChar = (opts: {
-        kindKey: 'cow' | 'tiger' | 'dog' | 'goat' | 'cat' | 'crow' | 'custom';
-        customSprite?: HybridAssetMeta;
+      const buildCanonicalActor = (opts: {
+        actorId: CanonicalActorId;
         spriteId?: string;
         action: string;
         expression: string;
@@ -1645,129 +1800,247 @@ app.post('/api/generate-video', async (req, res) => {
         side?: 'left' | 'right' | 'center';
         keyframes: Array<Record<string, unknown>>;
       }): Record<string, unknown> => {
-        const metaMap: Record<string, { id: string; name: string; defSprite: string }> = {
-          cow: { id: 'cow', name: 'গরু', defSprite: 'cow_grass_eating' },
-          tiger: { id: 'tiger', name: 'বাঘ', defSprite: 'tiger_walk_roar' },
-          dog: { id: 'dog', name: 'কুকুর', defSprite: 'dog' },
-          goat: { id: 'goat', name: 'ছাগল', defSprite: 'goat' },
-          cat: { id: 'cat', name: 'বিড়াল', defSprite: 'cat' },
-          crow: { id: 'crow', name: 'কাক', defSprite: 'crow' },
-          custom: {
-            id: opts.customSprite?.id || 'actor',
-            name: opts.customSprite?.name || 'অ্যাক্টর',
-            defSprite: opts.customSprite?.id || '',
-          },
+        const defaultSpriteByActor: Record<CanonicalActorId, string> = {
+          farhan: 'farhan_walk',
+          cow: 'cow_eating',
+          goat: 'goat_walk',
         };
-        const m = metaMap[opts.kindKey];
+        const defaultVoiceFxByActor: Record<CanonicalActorId, string> = {
+          farhan: 'normal',
+          cow: 'dramatic_boss',
+          goat: 'cartoon_high',
+        };
+        const customForActor = customMatchedSprites.find((sp) => {
+          const spActor = tryResolveActorId(`${sp.id} ${sp.name} ${sp.keywords.join(' ')}`);
+          return spActor === opts.actorId;
+        });
+        const chosenSprite =
+          opts.spriteId && findCatalogSprite(opts.spriteId)
+            ? opts.spriteId
+            : customForActor?.id || defaultSpriteByActor[opts.actorId];
+
         return {
-          id: m.id,
-          name: m.name,
+          id: opts.actorId,
+          name: getCharacterDisplayName(opts.actorId),
           kind: 'sprite_actor',
-          spriteAssetId: opts.spriteId || m.defSprite,
-          side: opts.side || 'right',
+          spriteAssetId: chosenSprite,
+          side: opts.side || (opts.actorId === 'farhan' ? 'left' : 'right'),
           expression: opts.expression,
           action: opts.action,
           prop: 'none',
-          voiceEffect: opts.voiceEffect || 'dramatic_boss',
+          voiceEffect: opts.voiceEffect || defaultVoiceFxByActor[opts.actorId],
           speech: opts.speech || '',
           keyframes: opts.keyframes,
         };
       };
 
-      // Extract singing lyric or quoted speech cleanly
-      const rawLines = cleanedDisplayScript
-        .split(/[\n।!?]+/)
-        .map((l) => l.trim())
+      const unwrappedScript = cleanedDisplayScript.replace(/^[“"'\s]+|[”"'\s]+$/g, '').trim();
+      const newlineLines = unwrappedScript
+        .split(/\n+/)
+        .map((l) => l.replace(/^[“"'\s]+|[”"'\s]+$/g, '').trim())
         .filter(Boolean);
+      const hasDialoguePrefixes = newlineLines.some((l) => parseDialogueSpeaker(l).hasSpeakerPrefix);
+      const rawLines = hasDialoguePrefixes
+        ? newlineLines
+        : unwrappedScript
+            .split(/[\n।!?]+/)
+            .map((l) => l.replace(/^[“"'\s]+|[”"'\s]+$/g, '').trim())
+            .filter(Boolean);
 
       let songLine = '';
-      const colonMatch = cleanedDisplayScript.match(
-        /(?:গান[^:\n]*|গাইতে[^:\n]*|বল[ছেলেব]*[^:\n]*):\s*([^\n।!?]+)/
+      const colonMatch = unwrappedScript.match(
+        /(?:গান(?:\s*গাই[তেছল]*)?|গাইতে(?:\s*গাইতে)?|sing(?:ing)?)\s*:\s*[“"']?([^”"'\n।!?]{2,70})[”"']?/i
       );
       if (colonMatch?.[1]) {
         songLine = colonMatch[1].trim();
       } else {
-        const quoteMatch = cleanedDisplayScript.match(/[“"']([^”"']{3,70})[”"']/);
-        if (quoteMatch?.[1]) songLine = quoteMatch[1].trim();
+        const innerQuoteMatch = unwrappedScript.match(/[“"']([^”"'\n।!?]{2,55})[”"']/);
+        if (innerQuoteMatch?.[1] && !hasDialoguePrefixes) {
+          songLine = innerQuoteMatch[1].trim();
+        } else {
+          const singSentence =
+            rawLines.find((l) => /(গান|গাই|সুর|গুনগুন|\bsing(?:ing|s)?\b)/i.test(l)) || '';
+          const beforeSingMatch = singSentence.match(
+            /^(.*?)\s*(?:গান\s*গাই|গান(?:\s|$)|গাইতে\s*গাইতে|গাইতে|গাইছে|গুনগুন)/i
+          );
+          if (beforeSingMatch?.[1]) {
+            const candidate = beforeSingMatch[1]
+              .replace(/^(?:ফারহান|রাফু|গরু|ছাগল|ছেলেটি|একটা\s*ছেলে|একটি\s*ছেলে|সে)\s+/i, '')
+              .replace(/^(?:আনন্দে|মনের\s*সুখে|মনের\s*আনন্দে|খুশিতে)\s+/i, '')
+              .replace(/[“"',:;.\s]+$/g, '')
+              .trim();
+            if (
+              candidate.length >= 3 &&
+              !/^(?:ফারহান|রাফু|গরু|ছাগল|ছেলে|মাঠে|রাস্তায়|একটি|একটা|তারপর|হঠাৎ)$/i.test(candidate)
+            ) {
+              songLine = candidate;
+            }
+          }
+        }
       }
 
-      const hasSinging = /(গান|গাই|সুর|গুনগুন)/.test(normLow) || Boolean(songLine);
-      const hasWalkNear = /(পাশে|সামনে|আস[েল]|হাঁটতে|হেটে|হেঁটে)/.test(normLow);
-      const hasMooOrRoar = /(হাম্বা|ডাক[বেছ]|গর্জন|হালুম|রাগান্বিত|রাগ|রেগে|ভয়)/.test(normLow);
-      const hasChase = /(তাড়া|দৌড়ানি|দোড়ানি|গুঁতো|গুতু|তেড়ে|আক্রমণ|ধাক্কা|পালা|ভাগ)/.test(
+      let explicitAnimalCall = '';
+      for (const line of rawLines) {
+        const callMatch = line.match(
+          /(?:ডেকে\s*উঠ[বেলছ]*|ডাক[বেলছ]*|ডেকে\s*বল[বেলছ]*|বলে\s*উঠ[বেলছ]*)\s*[:“"']?\s*([^\n।!?]{2,32})/i
+        );
+        if (callMatch?.[1]) {
+          const cleanedCall = callMatch[1]
+            .replace(/^[“"'\-–\s]+|[”"'\s]+$/g, '')
+            .replace(/\s*(?:করে|বলে)$/g, '')
+            .trim();
+          if (cleanedCall.length >= 2) {
+            explicitAnimalCall = cleanedCall;
+            break;
+          }
+        }
+      }
+
+      const hasSinging = /(গান|গাই|সুর|গুনগুন|\bsing(?:ing|s)?\b|\bsong\b)/.test(normLow) || Boolean(songLine);
+      const hasWalkNear = /(পাশে|সামনে|আস[েল]|হাঁটতে|হেটে|হেঁটে|রাস্তা|\bwalk(?:ing|s)?\b|\bmeet(?:s|ing)?\b)/.test(normLow);
+      const hasAnimalCall =
+        /(হাম্বা|ডেক[েো]|ডাক[বেলছ]|মে-এ্যা|ম্যা|রাগান্বিত|রাগ|রেগে|ভয়|\bmoo(?:ing|s)?\b|\bbleat(?:ing|s)?\b|\bangry\b|\bscared\b)/.test(
+          normLow
+        ) || Boolean(explicitAnimalCall);
+      const hasChase = /(তাড়া|দৌড়ানি|দোড়ানি|গুঁতো|গুতু|তেড়ে|আক্রমণ|ধাক্কা|পালা|ভাগ|\bchas(?:e|es|ing)\b|\battack(?:s|ing)?\b|\bflee(?:s|ing)?\b)/.test(
         normLow
       );
 
-      const primaryAnimal: 'cow' | 'tiger' | 'dog' | 'goat' | 'cat' | 'crow' | 'custom' | null =
-        hasCow
-          ? 'cow'
-          : hasTiger
-            ? 'tiger'
-            : hasDog
-              ? 'dog'
-              : hasGoat
-                ? 'goat'
-                : hasCat
-                  ? 'cat'
-                  : hasCrow
-                    ? 'crow'
-                    : customMatchedSprites[0]
-                      ? 'custom'
-                      : null;
+      const sentencesLow = normLow
+        .split(/[\n।!?]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const chaseSentence =
+        sentencesLow.find((s) =>
+          /(তাড়া|দৌড়ানি|দোড়ানি|গুঁতো|গুতু|তেড়ে|আক্রমণ|ধাক্কা|পালা|ভাগ|\bchas(?:e|es|ing)\b|\battack(?:s|ing)?\b|\bflee(?:s|ing)?\b)/.test(
+            s
+          )
+        ) || '';
 
-      const mainBgId = pickBgId(normLow, 'field_meadow');
-      const chaseBg2 = findCatalogSprite('village_road') || bgCatalog.find((b) => b.id === 'village_road')
-        ? 'village_road'
-        : mainBgId;
+      const animalPat = '(?:গরু|গাভী|ষাঁড়|ছাগল|খাসি|cow|goat)';
+      const humanPat = '(?:ফারহান|farhan|ছেলে(?:টি|টা)?)';
+      const farhanChasesAnimal =
+        new RegExp(
+          `${humanPat}\\s+(?:[^।!?\\n]{0,20}\\s)?${animalPat}(?:টি|টা|কে|টিকে|টাকে)?\\s+(?:[^।!?\\n]{0,15})?(?:তাড়া|দৌড়ানি|তাড়িয়ে|তেড়ে|ধরতে|chas)`
+        ).test(chaseSentence) ||
+        new RegExp(
+          `${animalPat}(?:টিকে|টাকে|কে)\\s+(?:[^।!?\\n]{0,18}\\s)?${humanPat}\\s+(?:[^।!?\\n]{0,15})?(?:তাড়া|দৌড়ানি|তাড়িয়ে)`
+        ).test(chaseSentence) ||
+        new RegExp(
+          `${animalPat}(?:টি|টা|কে|টিকে|টাকে)?\\s+(?:দৌড়ানি\\s*খ|ভয়ে\\s*পালা|ভয়ে\\s*দৌড়|দৌড়ে\\s*পালা)`
+        ).test(chaseSentence);
 
+      const cowChasesGoat =
+        hasCow &&
+        hasGoat &&
+        !hasFarhan &&
+        /(?:গরু|cow).{0,28}(?:ছাগল|goat).{0,22}(?:তাড়া|দৌড়ানি|গুঁতো|chas|attack)/.test(chaseSentence);
+
+      const primaryAnimal: 'cow' | 'goat' | null = hasCow ? 'cow' : hasGoat ? 'goat' : null;
+      const mainBgId = pickBgId(normLow, 'feild');
+      const chaseBg2 = bgCatalog.some((b) => b.id === 'village')
+        ? 'village'
+        : bgCatalog.some((b) => b.id === 'village_road')
+          ? 'village_road'
+          : mainBgId;
       const localScenes: Array<Record<string, unknown>> = [];
 
-      // Case A: Rich Action / Story Template with Singing + Encounter + Reaction + Multi-Pass Chase
-      if (primaryAnimal && (hasChase || hasMooOrRoar || hasSinging)) {
-        // Scene 0: Walk & Sing Intro (parallax + musical notes)
-        const introSpeech =
-          songLine || (hasSinging ? 'মনের আনন্দে চলি রে, সবুজ মাঠের পথে!' : 'আজকের দিনটা বেশ সুন্দর!');
-        const introChars: Array<Record<string, unknown>> = [
-          makeRafuChar({
-            spriteId: 'rafu_walk_talk',
-            action: hasSinging ? 'singing' : 'walk_in',
-            expression: 'happy',
-            speech: introSpeech,
-            voiceEffect: 'normal',
-            side: 'left',
-            keyframes: [
-              { t: 0, x: 0.16, y: 0, facing: 1, scale: 1, expression: 'happy' },
-              { t: 1, x: 0.44, y: 0, facing: 1, scale: 1, expression: 'happy' },
-            ],
-          }),
-        ];
+      // Case A: Narrative Action / Singing / Encounter / Chase Story (supports 1, 2, or all 3 actors!)
+      if (!hasDialoguePrefixes && (hasChase || hasAnimalCall || hasSinging)) {
+        const chaserActor: CanonicalActorId = farhanChasesAnimal
+          ? 'farhan'
+          : cowChasesGoat
+            ? 'cow'
+            : primaryAnimal || 'farhan';
+        const fleeingActor: CanonicalActorId = farhanChasesAnimal
+          ? primaryAnimal || 'goat'
+          : cowChasesGoat
+            ? 'goat'
+            : hasFarhan
+              ? 'farhan'
+              : hasGoat && hasCow
+                ? 'goat'
+                : 'cow';
 
-        if (primaryAnimal === 'cow' && !hasWalkNear) {
+        // Scene 0: Intro / Singing / Grazing
+        const introSpeech =
+          songLine ||
+          (hasSinging && hasFarhan
+            ? 'মনের আনন্দে চলি রে, সবুজ মাঠের পথে!'
+            : hasFarhan
+              ? 'আজকের দিনটা বেশ সুন্দর!'
+              : hasCow
+                ? 'হাম্বাআআ! তাজা ঘাস খাচ্ছি!'
+                : 'মে-এ্যা-এ্যা! সবুজ মাঠ!');
+        const introChars: Array<Record<string, unknown>> = [];
+
+        if (hasFarhan) {
           introChars.push(
-            makeAnimalChar({
-              kindKey: 'cow',
-              spriteId: 'cow_grass_eating',
+            buildCanonicalActor({
+              actorId: 'farhan',
+              spriteId: 'farhan_walk',
+              action: hasSinging ? 'singing' : 'walk_in',
+              expression: 'happy',
+              speech: introSpeech,
+              voiceEffect: 'normal',
+              side: 'left',
+              keyframes: [
+                { t: 0, x: 0.16, y: 0, facing: 1, scale: 1, expression: 'happy' },
+                { t: 1, x: hasCow || hasGoat ? 0.36 : 0.48, y: 0, facing: 1, scale: 1, expression: 'happy' },
+              ],
+            })
+          );
+        }
+        if (hasCow && (!hasFarhan || !hasWalkNear || hasGoat)) {
+          introChars.push(
+            buildCanonicalActor({
+              actorId: 'cow',
+              spriteId: 'cow_eating',
               action: 'grazing',
               expression: 'deadpan',
-              speech: '',
+              speech: !hasFarhan ? introSpeech : '',
+              side: hasFarhan && hasGoat ? 'center' : hasFarhan ? 'right' : 'left',
+              keyframes: hasFarhan
+                ? [
+                    { t: 0, x: hasGoat ? 0.56 : 0.74, y: 0, facing: -1, scale: 1, expression: 'deadpan' },
+                    { t: 1, x: hasGoat ? 0.54 : 0.72, y: 0, facing: -1, scale: 1, expression: 'deadpan' },
+                  ]
+                : [
+                    { t: 0, x: 0.28, y: 0, facing: 1, scale: 1, expression: 'deadpan' },
+                    { t: 1, x: 0.34, y: 0, facing: 1, scale: 1, expression: 'deadpan' },
+                  ],
+            })
+          );
+        }
+        if (hasGoat && (!hasFarhan || !hasWalkNear || hasCow)) {
+          introChars.push(
+            buildCanonicalActor({
+              actorId: 'goat',
+              spriteId: 'goat_eating',
+              action: 'grazing',
+              expression: 'happy',
+              speech: !hasFarhan && !hasCow ? introSpeech : '',
               side: 'right',
               keyframes: [
-                { t: 0, x: 0.74, y: 0, facing: -1, scale: 1, expression: 'deadpan' },
-                { t: 1, x: 0.72, y: 0, facing: -1, scale: 1, expression: 'deadpan' },
+                { t: 0, x: 0.78, y: 0, facing: -1, scale: 1, expression: 'happy' },
+                { t: 1, x: 0.75, y: 0, facing: -1, scale: 1, expression: 'happy' },
               ],
             })
           );
         }
 
+        const leadName = getCharacterDisplayName(activeActors[0]);
         localScenes.push({
           sceneIndex: localScenes.length,
-          durationSec: 4.2,
+          durationSec: 4.0,
           theme: mainBgId,
           backgroundAssetId: mainBgId,
-          parallax: 0.55,
+          parallax: 0.5,
           camera: 'wide',
           sfx: 'pop',
-          captionTop: hasSinging ? `${primaryHumanName} গান গাইতে গাইতে হাঁটছে` : `${primaryHumanName} মাঠ দিয়ে হাঁটছে`,
+          captionTop: hasSinging
+            ? `${leadName} গান গাইতে গাইতে হাঁটছে`
+            : `${activeActors.map((a) => getCharacterDisplayName(a)).join(' ও ')} মাঠে রয়েছে`,
           effects: hasSinging
             ? [
                 {
@@ -1785,212 +2058,327 @@ app.post('/api/generate-video', async (req, res) => {
           characters: introChars,
         });
 
-        // Scene 1: Approaches Animal
-        if (hasWalkNear || hasSinging) {
-          const calmSprite =
-            primaryAnimal === 'cow'
-              ? 'cow_grass_eating'
-              : primaryAnimal === 'tiger'
-                ? 'tiger_walk_roar'
-                : undefined;
+        // Scene 1: Approach / Encounter (if multiple actors and walking/singing cue)
+        if (activeActors.length >= 2 && (hasWalkNear || hasSinging)) {
+          const approachChars: Array<Record<string, unknown>> = [];
+          if (hasFarhan) {
+            approachChars.push(
+              buildCanonicalActor({
+                actorId: 'farhan',
+                spriteId: 'farhan_walk',
+                action: hasSinging ? 'singing' : 'walk_in',
+                expression: 'happy',
+                speech: '',
+                side: 'left',
+                keyframes: [
+                  { t: 0, x: 0.2, y: 0, facing: 1, scale: 1, expression: 'happy' },
+                  { t: 1, x: hasCow && hasGoat ? 0.26 : 0.36, y: 0, facing: 1, scale: 1, expression: 'happy' },
+                ],
+              })
+            );
+          }
+          if (hasCow) {
+            approachChars.push(
+              buildCanonicalActor({
+                actorId: 'cow',
+                spriteId: 'cow_walk',
+                action: 'walk',
+                expression: 'deadpan',
+                speech: '',
+                side: hasFarhan && hasGoat ? 'center' : hasFarhan ? 'right' : 'left',
+                keyframes: [
+                  { t: 0, x: hasFarhan && hasGoat ? 0.56 : hasFarhan ? 0.72 : 0.34, y: 0, facing: hasFarhan ? -1 : 1, scale: 1 },
+                  { t: 1, x: hasFarhan && hasGoat ? 0.54 : hasFarhan ? 0.68 : 0.38, y: 0, facing: hasFarhan ? -1 : 1, scale: 1 },
+                ],
+              })
+            );
+          }
+          if (hasGoat) {
+            approachChars.push(
+              buildCanonicalActor({
+                actorId: 'goat',
+                spriteId: 'goat_walk',
+                action: 'walk',
+                expression: 'happy',
+                speech: '',
+                side: 'right',
+                keyframes: [
+                  { t: 0, x: 0.78, y: 0, facing: -1, scale: 1 },
+                  { t: 1, x: 0.74, y: 0, facing: -1, scale: 1 },
+                ],
+              })
+            );
+          }
           localScenes.push({
             sceneIndex: localScenes.length,
-            durationSec: 3.2,
+            durationSec: 2.7,
             theme: mainBgId,
             backgroundAssetId: mainBgId,
             parallax: 0.25,
             camera: 'wide',
             sfx: 'none',
-            captionTop:
-              primaryAnimal === 'cow'
-                ? 'হাঁটতে হাঁটতে একটি গরুর পাশে এলো'
-                : primaryAnimal === 'tiger'
-                  ? 'হঠাৎ সামনে বাঘ মামা হাজির!'
-                  : `সামনে ${customMatchedSprites[0]?.name || 'প্রাণীটি'} দাঁড়িয়ে আছে`,
+            captionTop: `${activeActors.map((a) => getCharacterDisplayName(a)).join(' ও ')} মুখোমুখি হলো`,
             effects: hasSinging
-              ? [
-                  {
-                    t: 0.15,
-                    duration: 0.6,
-                    type: 'tickle_sparks',
-                    x: 0.35,
-                    y: 0.45,
-                    text: '♪',
-                    targetCharIndex: 0,
-                  },
-                ]
+              ? [{ t: 0.15, duration: 0.65, type: 'tickle_sparks', x: 0.32, y: 0.45, text: '♪', targetCharIndex: 0 }]
               : [],
             sfxCues: [],
-            characters: [
-              makeRafuChar({
-                spriteId: 'rafu_walk_talk',
-                action: hasSinging ? 'singing' : 'walk_in',
-                expression: 'happy',
-                speech: hasSinging && songLine ? songLine : '',
-                voiceEffect: 'normal',
-                side: 'left',
-                keyframes: [
-                  { t: 0, x: 0.2, y: 0, facing: 1, scale: 1, expression: 'happy' },
-                  { t: 1, x: 0.38, y: 0, facing: 1, scale: 1, expression: 'happy' },
-                ],
-              }),
-              makeAnimalChar({
-                kindKey: primaryAnimal,
-                customSprite: customMatchedSprites[0],
-                spriteId: calmSprite,
-                action: primaryAnimal === 'cow' ? 'grazing' : 'idle',
-                expression: 'deadpan',
-                speech: '',
-                side: 'right',
-                keyframes: [
-                  { t: 0, x: 0.72, y: 0, facing: -1, scale: 1, expression: 'deadpan' },
-                  { t: 1, x: 0.68, y: 0, facing: -1, scale: 1, expression: 'angry' },
-                ],
-              }),
-            ],
+            characters: approachChars,
           });
         }
 
-        // Scene 2: Angry Moo / Roar Reaction Closeup
-        if (hasMooOrRoar || hasChase) {
-          const roarSpeech =
-            primaryAnimal === 'cow'
-              ? 'হাম্বাআআ!'
-              : primaryAnimal === 'tiger'
-                ? 'হালুম!'
-                : primaryAnimal === 'dog'
-                  ? 'ঘেউ ঘেউ!'
-                  : primaryAnimal === 'goat'
-                    ? 'ম্যাঁঅ্যাঁ!'
-                    : 'এই দাঁড়া!';
-          const roarSprite =
-            primaryAnimal === 'cow'
-              ? 'cow_mooing'
-              : primaryAnimal === 'tiger'
-                ? 'tiger_walk_roar'
-                : undefined;
+        // Scene 2: Reaction / Animal Call Closeup
+        if (hasAnimalCall || hasChase) {
+          const callerActor: CanonicalActorId = primaryAnimal || 'farhan';
+          const callerCall =
+            explicitAnimalCall ||
+            (callerActor === 'cow' ? 'হাম্বাআআ!' : callerActor === 'goat' ? 'মে-এ্যা-এ্যা!' : 'এই দাঁড়া!');
+          const reactionChars: Array<Record<string, unknown>> = [];
+
+          if (hasFarhan) {
+            reactionChars.push(
+              buildCanonicalActor({
+                actorId: 'farhan',
+                spriteId: farhanChasesAnimal ? 'farhan_walk' : 'farhan_scared_surprised',
+                action: farhanChasesAnimal ? 'idle' : 'scared',
+                expression: farhanChasesAnimal ? 'angry' : 'shocked',
+                speech: !primaryAnimal ? callerCall : '',
+                side: 'left',
+                keyframes: farhanChasesAnimal
+                  ? [
+                      { t: 0, x: 0.28, y: 0, facing: 1, scale: 1, expression: 'confused' },
+                      { t: 1, x: 0.34, y: 0, facing: 1, scale: 1, expression: 'angry' },
+                    ]
+                  : [
+                      { t: 0, x: 0.28, y: 0, facing: 1, scale: 1, expression: 'shocked' },
+                      { t: 0.4, x: 0.26, y: 0.14, facing: 1, scale: 1, expression: 'shocked' },
+                      { t: 1, x: 0.25, y: 0, facing: -1, scale: 1, expression: 'shocked' },
+                    ],
+              })
+            );
+          }
+          if (hasCow) {
+            reactionChars.push(
+              buildCanonicalActor({
+                actorId: 'cow',
+                spriteId: farhanChasesAnimal ? 'cow_talking_mooing' : hasChase ? 'cow_angry' : 'cow_talking_mooing',
+                action: farhanChasesAnimal ? 'mooing' : hasChase ? 'angry' : 'mooing',
+                expression: farhanChasesAnimal ? 'happy' : 'angry',
+                speech: callerActor === 'cow' ? callerCall : '',
+                voiceEffect: 'dramatic_boss',
+                side: hasFarhan && hasGoat ? 'center' : hasFarhan ? 'right' : 'left',
+                keyframes: [
+                  { t: 0, x: hasFarhan && hasGoat ? 0.56 : hasFarhan ? 0.68 : 0.34, y: 0, facing: hasFarhan ? -1 : 1, scale: 1.03 },
+                  { t: 1, x: hasFarhan && hasGoat ? 0.54 : hasFarhan ? 0.66 : 0.38, y: 0, facing: hasFarhan ? -1 : 1, scale: 1.05 },
+                ],
+              })
+            );
+          }
+          if (hasGoat) {
+            const goatSpeaksHere = callerActor === 'goat' || (hasCow && hasGoat && /মে-এ্যা|goat|ছাগল/.test(normLow));
+            reactionChars.push(
+              buildCanonicalActor({
+                actorId: 'goat',
+                spriteId: cowChasesGoat || farhanChasesAnimal ? 'goat_scared' : goatSpeaksHere ? 'goat_talking' : 'goat_angry',
+                action: cowChasesGoat || farhanChasesAnimal ? 'scared' : goatSpeaksHere ? 'bleat' : 'angry',
+                expression: cowChasesGoat || farhanChasesAnimal ? 'shocked' : 'angry',
+                speech: callerActor === 'goat' ? callerCall : goatSpeaksHere && !cowChasesGoat ? 'মে-এ্যা-এ্যা!' : '',
+                voiceEffect: 'cartoon_high',
+                side: 'right',
+                keyframes: [
+                  { t: 0, x: 0.78, y: 0, facing: -1, scale: 1.02 },
+                  { t: 0.5, x: 0.76, y: 0.06, facing: -1, scale: 1.04 },
+                  { t: 1, x: 0.75, y: 0, facing: -1, scale: 1.02 },
+                ],
+              })
+            );
+          }
+
           localScenes.push({
             sceneIndex: localScenes.length,
-            durationSec: 3.3,
+            durationSec: 3.1,
             theme: mainBgId,
             backgroundAssetId: mainBgId,
             parallax: 0,
-            camera: 'zoom_right',
-            sfx: 'dramatic_boom',
-            captionTop:
-              primaryAnimal === 'cow'
-                ? 'গান শুনে গরু রেগে হাম্বা ডেকে উঠল!'
-                : 'রাগে গর্জন করে উঠল!',
+            camera: 'wide',
+            sfx: farhanChasesAnimal ? 'pop' : 'dramatic_boom',
+            captionTop: `${getCharacterDisplayName(callerActor)} ডেকে উঠল: ${callerCall}`,
             effects: [
-              {
-                t: 0.3,
-                duration: 0.6,
-                type: 'sweat_burst',
-                x: 0.34,
-                y: 0.48,
-                targetCharIndex: 0,
-              },
-              {
-                t: 0.2,
-                duration: 0.4,
-                type: 'screen_shake',
-                x: 0.5,
-                y: 0.5,
-              },
+              { t: 0.2, duration: 0.45, type: 'screen_shake', x: 0.5, y: 0.5 },
+              { t: 0.3, duration: 0.6, type: 'sweat_burst', x: 0.32, y: 0.48, targetCharIndex: 0 },
             ],
-            sfxCues: [{ t: 0.1, sfx: 'dramatic_boom' }],
-            characters: [
-              makeRafuChar({
-                spriteId: 'rafu_scared',
-                action: 'scared',
-                expression: 'shocked',
-                speech: '',
-                side: 'left',
-                keyframes: [
-                  { t: 0, x: 0.36, y: 0, facing: 1, scale: 1, expression: 'shocked' },
-                  { t: 0.38, x: 0.34, y: 0.14, facing: 1, scale: 1, expression: 'shocked' },
-                  { t: 0.75, x: 0.33, y: 0, facing: 1, scale: 1, expression: 'shocked' },
-                  { t: 1, x: 0.33, y: 0, facing: -1, scale: 1, expression: 'shocked' },
-                ],
-              }),
-              makeAnimalChar({
-                kindKey: primaryAnimal,
-                customSprite: customMatchedSprites[0],
-                spriteId: roarSprite,
-                action: primaryAnimal === 'cow' ? 'mooing' : 'roar',
-                expression: 'angry',
-                speech: roarSpeech,
-                voiceEffect: 'dramatic_boss',
-                side: 'right',
-                keyframes: [
-                  { t: 0, x: 0.68, y: 0, facing: -1, scale: 1.02, expression: 'angry' },
-                  { t: 1, x: 0.66, y: 0, facing: -1, scale: 1.06, expression: 'angry' },
-                ],
-              }),
-            ],
+            sfxCues: [{ t: 0.1, sfx: farhanChasesAnimal ? 'pop' : 'dramatic_boom' }],
+            characters: reactionChars,
           });
         }
 
-        // Scene 3 & 4: Classic Multi-Pass Cartoon Chase (Exit Left -> Loop Back Left-to-Right!)
-        if (hasChase) {
-          const chaseSprite =
-            primaryAnimal === 'cow'
-              ? 'cow_attacking'
-              : primaryAnimal === 'tiger'
-                ? 'tiger_run_attack'
-                : undefined;
+        // Scene 3 & 4: Classic 2-Pass Cartoon Chase (supports 1v1 or all 3!)
+        if (hasChase && activeActors.length >= 2) {
+          const chaserName = getCharacterDisplayName(chaserActor);
+          const fleeingName = getCharacterDisplayName(fleeingActor);
+          const thirdActor = activeActors.find((a) => a !== chaserActor && a !== fleeingActor);
 
-          // Chase Pass 1: Right -> Left offscreen exit
+          const chaserSprite =
+            chaserActor === 'cow'
+              ? 'cow_run'
+              : chaserActor === 'farhan'
+                ? 'farhan_run'
+                : 'goat_run';
+          const fleeingSprite =
+            fleeingActor === 'farhan'
+              ? 'farhan_run'
+              : fleeingActor === 'cow'
+                ? 'cow_run'
+                : 'goat_run';
+
+          const panicLine =
+            fleeingActor === 'goat'
+              ? 'মে-এ্যা-এ্যা! বাঁচাও!'
+              : fleeingActor === 'cow'
+                ? 'হাম্বাআ! পালাও!'
+                : 'ওরে বাবা রে, বাঁচাও!';
+          const chaserLine =
+            chaserActor === 'farhan' ? 'এই দাঁড়া! আজকে ধরছি!' : '';
+
+          // Pass 1: Right -> Left (or Left -> Right if Farhan chases)
+          const pass1Rightward = farhanChasesAnimal;
+          const pass1Chars: Array<Record<string, unknown>> = [
+            buildCanonicalActor({
+              actorId: fleeingActor,
+              spriteId: fleeingSprite,
+              action: 'flee',
+              expression: 'shocked',
+              speech: pass1Rightward ? '' : panicLine,
+              voiceEffect: fleeingActor === 'goat' ? 'cartoon_high' : 'panicked',
+              side: pass1Rightward ? 'right' : 'left',
+              keyframes: pass1Rightward
+                ? [
+                    { t: 0, x: 0.66, y: 0, facing: 1, scale: 1, expression: 'shocked' },
+                    { t: 0.5, x: 0.96, y: 0.08, facing: 1, scale: 1, expression: 'shocked' },
+                    { t: 1, x: 1.26, y: 0, facing: 1, scale: 1, expression: 'shocked' },
+                  ]
+                : [
+                    { t: 0, x: 0.36, y: 0, facing: -1, scale: 1, expression: 'shocked' },
+                    { t: 0.45, x: 0.12, y: 0.08, facing: -1, scale: 1, expression: 'shocked' },
+                    { t: 1, x: -0.22, y: 0, facing: -1, scale: 1, expression: 'shocked' },
+                  ],
+            }),
+            buildCanonicalActor({
+              actorId: chaserActor,
+              spriteId: chaserSprite,
+              action: chaserActor === 'cow' ? 'charge_butt' : 'chasing',
+              expression: 'angry',
+              speech: chaserLine,
+              voiceEffect: chaserActor === 'cow' ? 'dramatic_boss' : 'normal',
+              side: pass1Rightward ? 'left' : 'right',
+              keyframes: pass1Rightward
+                ? [
+                    { t: 0, x: 0.32, y: 0, facing: 1, scale: 1.02, expression: 'angry' },
+                    { t: 0.5, x: 0.68, y: 0.05, facing: 1, scale: 1.02, expression: 'angry' },
+                    { t: 1, x: 1.04, y: 0, facing: 1, scale: 1.02, expression: 'angry' },
+                  ]
+                : [
+                    { t: 0, x: 0.68, y: 0, facing: -1, scale: 1.03, expression: 'angry' },
+                    { t: 0.5, x: 0.36, y: 0.04, facing: -1, scale: 1.04, expression: 'angry' },
+                    { t: 1, x: -0.04, y: 0, facing: -1, scale: 1.04, expression: 'angry' },
+                  ],
+            }),
+          ];
+
+          if (thirdActor) {
+            pass1Chars.push(
+              buildCanonicalActor({
+                actorId: thirdActor,
+                spriteId:
+                  thirdActor === 'farhan'
+                    ? 'farhan_scared_surprised'
+                    : thirdActor === 'cow'
+                      ? 'cow_talking_mooing'
+                      : 'goat_scared',
+                action: 'scared',
+                expression: 'shocked',
+                speech: '',
+                side: 'right',
+                keyframes: [
+                  { t: 0, x: 0.84, y: 0, facing: -1, scale: 0.94, expression: 'shocked' },
+                  { t: 1, x: 0.82, y: 0.05, facing: -1, scale: 0.94, expression: 'shocked' },
+                ],
+              })
+            );
+          }
+
           localScenes.push({
             sceneIndex: localScenes.length,
             durationSec: 3.4,
             theme: mainBgId,
             backgroundAssetId: mainBgId,
-            parallax: -0.9,
+            parallax: pass1Rightward ? 0.88 : -0.9,
             camera: 'shake',
             sfx: 'scream_sting',
-            captionTop:
-              primaryAnimal === 'cow'
-                ? 'গরু গুঁতো দিতে দৌড়ানি দিল!'
-                : 'ভয়ানক তাড়া! প্রাণপণে দৌড়!',
+            captionTop: `${chaserName} রেগে ${fleeingName}কে দৌড়ানি দিল!`,
             effects: [
-              { t: 0.15, duration: 0.45, type: 'impact_star', x: 0.45, y: 0.52, targetCharIndex: 0 },
+              { t: 0.12, duration: 0.45, type: 'impact_star', x: 0.48, y: 0.52, targetCharIndex: 0 },
               { t: 0.1, duration: 0.85, type: 'speed_lines', x: 0.5, y: 0.5 },
               { t: 0.25, duration: 0.65, type: 'dust_puff', x: 0.35, y: 0.72, targetCharIndex: 0 },
             ],
             sfxCues: [{ t: 0.1, sfx: 'scream_sting' }],
-            characters: [
-              makeRafuChar({
-                spriteId: 'rafu_running_away',
-                action: 'flee',
-                expression: 'shocked',
-                speech: 'ওরে বাবা রে, বাঁচাও!',
-                voiceEffect: 'panicked',
-                side: 'left',
-                keyframes: [
-                  { t: 0, x: 0.36, y: 0, facing: -1, scale: 1, expression: 'shocked' },
-                  { t: 0.4, x: 0.14, y: 0.08, facing: -1, scale: 1, expression: 'shocked' },
-                  { t: 1, x: -0.22, y: 0, facing: -1, scale: 1, expression: 'shocked' },
-                ],
-              }),
-              makeAnimalChar({
-                kindKey: primaryAnimal,
-                customSprite: customMatchedSprites[0],
-                spriteId: chaseSprite,
-                action: 'charge_butt',
-                expression: 'angry',
-                speech: '',
-                side: 'right',
-                keyframes: [
-                  { t: 0, x: 0.68, y: 0, facing: -1, scale: 1.02, expression: 'angry' },
-                  { t: 0.5, x: 0.36, y: 0.04, facing: -1, scale: 1.04, expression: 'angry' },
-                  { t: 1, x: -0.05, y: 0, facing: -1, scale: 1.04, expression: 'angry' },
-                ],
-              }),
-            ],
+            characters: pass1Chars,
           });
 
-          // Chase Pass 2: Enter from Left -> Sprint Right Offscreen!
+          // Pass 2: Enter from Left -> Sprint Across Road to Right Exit!
+          const pass2Chars: Array<Record<string, unknown>> = [
+            buildCanonicalActor({
+              actorId: fleeingActor,
+              spriteId: fleeingSprite,
+              action: 'flee',
+              expression: 'crying',
+              speech: fleeingActor === 'farhan' ? 'আর এমন করব না ভাই, বাঁচাও!' : panicLine,
+              voiceEffect: fleeingActor === 'goat' ? 'cartoon_high' : 'panicked',
+              side: 'right',
+              keyframes: [
+                { t: 0, x: -0.16, y: 0, facing: 1, scale: 1, expression: 'crying' },
+                { t: 0.5, x: 0.56, y: 0.06, facing: 1, scale: 1, expression: 'crying' },
+                { t: 1, x: 1.22, y: 0, facing: 1, scale: 1, expression: 'crying' },
+              ],
+            }),
+            buildCanonicalActor({
+              actorId: chaserActor,
+              spriteId: chaserSprite,
+              action: 'chasing',
+              expression: 'angry',
+              speech: chaserActor === 'farhan' ? 'পালাবি কই, দাঁড়া আজকে!' : '',
+              voiceEffect: chaserActor === 'cow' ? 'dramatic_boss' : 'normal',
+              side: 'left',
+              keyframes: [
+                { t: 0, x: -0.44, y: 0, facing: 1, scale: 1.03, expression: 'angry' },
+                { t: 0.5, x: 0.28, y: 0.04, facing: 1, scale: 1.04, expression: 'angry' },
+                { t: 1, x: 0.98, y: 0, facing: 1, scale: 1.04, expression: 'angry' },
+              ],
+            }),
+          ];
+
+          if (thirdActor) {
+            pass2Chars.push(
+              buildCanonicalActor({
+                actorId: thirdActor,
+                spriteId:
+                  thirdActor === 'farhan'
+                    ? 'farhan_run'
+                    : thirdActor === 'cow'
+                      ? 'cow_run'
+                      : 'goat_run',
+                action: 'flee',
+                expression: 'shocked',
+                speech: thirdActor === 'goat' ? 'মে-এ্যা!' : '',
+                side: 'left',
+                keyframes: [
+                  { t: 0, x: -0.62, y: 0, facing: 1, scale: 0.94, expression: 'shocked' },
+                  { t: 0.5, x: 0.08, y: 0.03, facing: 1, scale: 0.94, expression: 'shocked' },
+                  { t: 1, x: 0.78, y: 0, facing: 1, scale: 0.94, expression: 'shocked' },
+                ],
+              })
+            );
+          }
+
           localScenes.push({
             sceneIndex: localScenes.length,
             durationSec: 3.6,
@@ -1999,7 +2387,7 @@ app.post('/api/generate-video', async (req, res) => {
             parallax: 0.95,
             camera: 'wide',
             sfx: 'punchline',
-            captionTop: 'বাম দিক থেকে এসে ডান দিকে ভেগে পালাল!',
+            captionTop: `${fleeingName} ভয়ে পালাচ্ছে, পিছে দৌড়াচ্ছে ${chaserName}!`,
             effects: [
               { t: 0.05, duration: 0.9, type: 'speed_lines', x: 0.5, y: 0.5 },
               { t: 0.25, duration: 0.65, type: 'dust_puff', x: 0.3, y: 0.72, targetCharIndex: 0 },
@@ -2009,162 +2397,254 @@ app.post('/api/generate-video', async (req, res) => {
               { t: 0.1, sfx: 'dramatic_boom' },
               { t: 0.78, sfx: 'punchline' },
             ],
-            characters: [
-              makeRafuChar({
-                spriteId: 'rafu_running_away',
-                action: 'flee',
-                expression: 'crying',
-                speech: 'আর গান গাবো না ভাই!',
-                voiceEffect: 'panicked',
-                side: 'right',
-                keyframes: [
-                  { t: 0, x: -0.18, y: 0, facing: 1, scale: 1, expression: 'crying' },
-                  { t: 0.5, x: 0.56, y: 0.06, facing: 1, scale: 1, expression: 'crying' },
-                  { t: 1, x: 1.2, y: 0, facing: 1, scale: 1, expression: 'crying' },
-                ],
-              }),
-              makeAnimalChar({
-                kindKey: primaryAnimal,
-                customSprite: customMatchedSprites[0],
-                spriteId: chaseSprite,
-                action: 'chasing',
-                expression: 'angry',
-                speech: '',
-                side: 'left',
-                keyframes: [
-                  { t: 0, x: -0.44, y: 0, facing: 1, scale: 1.02, expression: 'angry' },
-                  { t: 0.5, x: 0.28, y: 0.03, facing: 1, scale: 1.04, expression: 'angry' },
-                  { t: 1, x: 0.98, y: 0, facing: 1, scale: 1.04, expression: 'angry' },
-                ],
-              }),
-            ],
+            characters: pass2Chars,
           });
         }
       } else {
-        // Case B: General Multi-Line Rule-Based Story Builder for any custom sprite/actor dialogue script
-        const beats = (rawLines.length > 0 ? rawLines : [cleanedDisplayScript]).slice(0, 7);
+        // Case B: Bulletproof Multi-Line / Dialogue / General 3-Actor Director
+        // Never drops actors or gets stuck on any script format!
+        let beats = (rawLines.length > 0 ? rawLines : [cleanedDisplayScript]).slice(0, 8);
+        if (beats.length === 1 && !hasDialoguePrefixes && beats[0].includes(',')) {
+          const commaParts = beats[0]
+            .split(/,+/)
+            .map((p) => p.trim())
+            .filter((p) => p.length >= 4);
+          if (commaParts.length >= 2) {
+            beats = commaParts.slice(0, 6);
+          }
+        }
+
         for (let bIdx = 0; bIdx < beats.length; bIdx++) {
           const line = beats[bIdx];
-          const lineLow = normalizeBn(line).toLowerCase();
+          const lineNorm = normalizeScript(line);
+          const lineLow = lineNorm.toLowerCase();
           const sceneBg = pickBgId(lineLow, mainBgId);
-          const colonIdx = line.indexOf(':');
-          let speakerRaw = '';
-          let spokenText = line;
-          if (colonIdx > 0 && colonIdx < 24) {
-            speakerRaw = line.slice(0, colonIdx).trim();
-            spokenText = line.slice(colonIdx + 1).trim();
-          }
+          const parsedLine = parseDialogueSpeaker(line);
+          const lineMentioned = detectMentionedActors(lineNorm);
 
-          const lineHasCow = /(গরু|হাম্বা|cow)/.test(lineLow) || /(গরু)/.test(speakerRaw);
-          const lineHasTiger = /(বাঘ|হালুম|tiger)/.test(lineLow) || /(বাঘ)/.test(speakerRaw);
-          const lineHasChase = /(দৌড়|পালা|তাড়া|ভাগ|আক্রমণ|গুঁতো)/.test(lineLow);
-          const lineHasScared = /(ভয়|চমক|বাঁচাও|আতঙ্ক)/.test(lineLow);
-          const lineHasSing = /(গান|গাই|সুর)/.test(lineLow);
+          const spokenText = parsedLine.spokenText || lineNorm;
+          const lineHasChase = /(দৌড়|পালা|তাড়া|ভাগ|আক্রমণ|গুঁতো|chas|\brun(?:ning)?\b|\bflee(?:ing)?\b|\battack(?:ing)?\b)/.test(lineLow);
+          const lineHasScared = /(ভয়|চমক|অবাক|বাঁচাও|আতঙ্ক|\bscared\b|\bsurprised\b|\bshocked\b|\bafraid\b|\bhelp\b)/.test(lineLow);
+          const lineHasSing = /(গান|গাই|সুর|\bsing(?:ing|s)?\b)/.test(lineLow);
+          const lineHasAngry = /(রাগ|রেগে|গর্জন|\bangry\b|\bmad\b)/.test(lineLow);
+          const lineHasSit = /(বসে|বসা|শুয়ে|বিশ্রাম|ঘুম|\bsit(?:ting)?\b|\blie(?:s|ing)?\b|\brest(?:ing)?\b)/.test(lineLow);
+          const lineHasJump = /(লাফ|পড়ে|\bjump(?:ing)?\b|\bfall(?:ing)?\b|\btrip(?:ping)?\b)/.test(lineLow);
+          const lineHasWalk = /(হাঁট|হেঁটে|হেটে|আস[েল]|\bwalk(?:ing)?\b)/.test(lineLow);
+          const lineHasEat = /(ঘাস|খা[ইচছ]|\beat(?:ing)?\b|\bgraz(?:e|ing)?\b)/.test(lineLow);
 
-          const charsInBeat: Array<Record<string, unknown>> = [];
-          const rafuSpeaks =
-            !speakerRaw || /(রাফু|রফু|rafu|ছেলে|ফোক|চাচা)/.test(speakerRaw.toLowerCase());
-          charsInBeat.push(
-            makeRafuChar({
-              spriteId: lineHasChase
-                ? 'rafu_running_away'
-                : lineHasScared
-                  ? 'rafu_scared'
-                  : 'rafu_walk_talk',
-              action: lineHasSing
-                ? 'singing'
-                : lineHasChase
-                  ? 'flee'
-                  : lineHasScared
-                    ? 'scared'
-                    : 'walk_in',
-              expression: lineHasScared || lineHasChase ? 'shocked' : 'happy',
-              speech: rafuSpeaks ? spokenText : '',
-              voiceEffect: lineHasChase ? 'panicked' : 'normal',
-              side: 'left',
-              keyframes: lineHasChase
+          // Determine speaker cleanly: explicit "speaker:" prefix -> mentioned actor in line -> cycle activeActors
+          const speakerActor: CanonicalActorId =
+            parsedLine.speakerId ||
+            lineMentioned[0] ||
+            activeActors[bIdx % activeActors.length] ||
+            'farhan';
+
+          // Keep all script-cast actors on stage (or at least the speaker + mentioned actors)
+          const stageActorSet = new Set<CanonicalActorId>(activeActors);
+          stageActorSet.add(speakerActor);
+          for (const m of lineMentioned) stageActorSet.add(m);
+          const stageActors = Array.from(stageActorSet).slice(0, 3);
+
+          const stagePositions =
+            stageActors.length === 1
+              ? [0.48]
+              : stageActors.length === 2
+                ? [0.3, 0.7]
+                : [0.2, 0.5, 0.78];
+
+          const charsInBeat: Array<Record<string, unknown>> = stageActors.map((actorId, aIdx) => {
+            const isSpeaker = actorId === speakerActor;
+            const baseX = stagePositions[aIdx] ?? 0.5;
+            const side: 'left' | 'right' | 'center' =
+              stageActors.length === 1
+                ? 'center'
+                : aIdx === 0
+                  ? 'left'
+                  : aIdx === stageActors.length - 1
+                    ? 'right'
+                    : 'center';
+            const facingTowardCenter = baseX <= 0.5 ? 1 : -1;
+
+            const actorCustomSprite = customMatchedSprites.find((sp) => {
+              const resolved = tryResolveActorId(`${sp.id} ${sp.name} ${sp.keywords.join(' ')}`);
+              return resolved === actorId;
+            });
+
+            let spriteId =
+              actorCustomSprite?.id ||
+              (actorId === 'cow'
+                ? 'cow_eating'
+                : actorId === 'goat'
+                  ? 'goat_walk'
+                  : 'farhan_walk');
+            let action = actorId === 'cow' ? 'grazing' : 'idle';
+            let expression = 'happy';
+            let voiceEffect =
+              actorId === 'cow'
+                ? 'dramatic_boss'
+                : actorId === 'goat'
+                  ? 'cartoon_high'
+                  : 'normal';
+
+            if (isSpeaker) {
+              if (actorId === 'cow') {
+                if (lineHasSit) {
+                  spriteId = 'cow_sit_lie_down';
+                  action = 'sit';
+                } else if (lineHasChase) {
+                  spriteId = 'cow_run';
+                  action = 'charge_butt';
+                  expression = 'angry';
+                } else if (lineHasAngry) {
+                  spriteId = 'cow_angry';
+                  action = 'angry';
+                  expression = 'angry';
+                } else if (lineHasWalk && !parsedLine.hasSpeakerPrefix) {
+                  spriteId = 'cow_walk';
+                  action = 'walk';
+                } else if (lineHasEat && !parsedLine.hasSpeakerPrefix) {
+                  spriteId = 'cow_eating';
+                  action = 'grazing';
+                } else if (parsedLine.hasSpeakerPrefix || Boolean(spokenText)) {
+                  spriteId = 'cow_talking_mooing';
+                  action = 'mooing';
+                } else {
+                  spriteId = 'cow_eating';
+                  action = 'grazing';
+                }
+              } else if (actorId === 'goat') {
+                if (lineHasSit) {
+                  spriteId = 'goat_sit_lie_down';
+                  action = 'sit';
+                } else if (lineHasChase) {
+                  spriteId = 'goat_run';
+                  action = 'chasing';
+                  expression = 'angry';
+                } else if (lineHasScared) {
+                  spriteId = 'goat_scared';
+                  action = 'scared';
+                  expression = 'shocked';
+                } else if (lineHasAngry) {
+                  spriteId = 'goat_angry';
+                  action = 'angry';
+                  expression = 'angry';
+                } else if (lineHasEat && !parsedLine.hasSpeakerPrefix) {
+                  spriteId = 'goat_eating';
+                  action = 'grazing';
+                } else if (lineHasWalk && !parsedLine.hasSpeakerPrefix) {
+                  spriteId = 'goat_walk';
+                  action = 'walk';
+                } else if (parsedLine.hasSpeakerPrefix || Boolean(spokenText)) {
+                  spriteId = 'goat_talking';
+                  action = 'bleat';
+                } else {
+                  spriteId = 'goat_walk';
+                  action = 'idle';
+                }
+              } else {
+                spriteId = lineHasJump
+                  ? 'farhan_jump'
+                  : lineHasChase
+                    ? 'farhan_run'
+                    : lineHasScared
+                      ? 'farhan_scared_surprised'
+                      : 'farhan_walk';
+                action = lineHasJump
+                  ? 'jump'
+                  : lineHasSing
+                    ? 'singing'
+                    : lineHasChase
+                      ? 'flee'
+                      : lineHasScared
+                        ? 'scared'
+                        : 'talk';
+                expression = lineHasScared || lineHasChase ? 'shocked' : 'happy';
+                if (lineHasChase || lineHasScared) voiceEffect = 'panicked';
+              }
+            } else if (lineHasChase && actorId === 'farhan') {
+              spriteId = 'farhan_scared_surprised';
+              action = 'scared';
+              expression = 'shocked';
+            } else if (lineHasChase && actorId === 'goat') {
+              spriteId = 'goat_scared';
+              action = 'scared';
+              expression = 'shocked';
+            }
+
+            const keyframes =
+              lineHasChase && isSpeaker
                 ? [
-                    { t: 0, x: 0.34, y: 0, facing: -1, scale: 1 },
-                    { t: 1, x: -0.18, y: 0, facing: -1, scale: 1 },
+                    { t: 0, x: baseX, y: 0, facing: facingTowardCenter, scale: 1.02, expression },
+                    {
+                      t: 1,
+                      x: Math.max(0.08, Math.min(0.9, baseX + facingTowardCenter * 0.28)),
+                      y: 0.04,
+                      facing: facingTowardCenter,
+                      scale: 1.04,
+                      expression,
+                    },
                   ]
                 : [
-                    { t: 0, x: 0.2 + Math.min(0.15, bIdx * 0.04), y: 0, facing: 1, scale: 1 },
-                    { t: 1, x: 0.34, y: 0, facing: 1, scale: 1 },
-                  ],
-            })
-          );
+                    {
+                      t: 0,
+                      x: Math.max(0.14, Math.min(0.86, baseX - facingTowardCenter * 0.04)),
+                      y: 0,
+                      facing: facingTowardCenter,
+                      scale: 1,
+                      expression,
+                    },
+                    { t: 1, x: baseX, y: 0, facing: facingTowardCenter, scale: 1, expression },
+                  ];
 
-          if (lineHasCow || (hasCow && primaryAnimal === 'cow' && bIdx > 0)) {
-            const cowSpeaks = /(গরু|হাম্বা)/.test(speakerRaw);
-            charsInBeat.push(
-              makeAnimalChar({
-                kindKey: 'cow',
-                spriteId: lineHasChase
-                  ? 'cow_attacking'
-                  : cowSpeaks || /(হাম্বা|ডাক|রাগ)/.test(lineLow)
-                    ? 'cow_mooing'
-                    : 'cow_grass_eating',
-                action: lineHasChase ? 'charge_butt' : cowSpeaks ? 'mooing' : 'grazing',
-                expression: lineHasChase || /(রাগ)/.test(lineLow) ? 'angry' : 'deadpan',
-                speech: cowSpeaks ? spokenText : /(হাম্বা)/.test(lineLow) ? 'হাম্বাআআ!' : '',
-                voiceEffect: 'dramatic_boss',
-                side: 'right',
-                keyframes: lineHasChase
-                  ? [
-                      { t: 0, x: 0.68, y: 0, facing: -1, scale: 1.02 },
-                      { t: 1, x: -0.02, y: 0, facing: -1, scale: 1.04 },
-                    ]
-                  : [
-                      { t: 0, x: 0.72, y: 0, facing: -1, scale: 1 },
-                      { t: 1, x: 0.68, y: 0, facing: -1, scale: 1 },
-                    ],
-              })
+            return buildCanonicalActor({
+              actorId,
+              spriteId,
+              action,
+              expression,
+              speech: isSpeaker ? spokenText : '',
+              voiceEffect,
+              side,
+              keyframes,
+            });
+          });
+
+          // If there is an uploaded non-3 custom sprite with no actor link, still support it gracefully
+          if (customMatchedSprites.length > 0 && stageActors.length < 3) {
+            const unlinkedCustom = customMatchedSprites.find(
+              (sp) => tryResolveActorId(`${sp.id} ${sp.name}`) === null
             );
-          } else if (lineHasTiger || (hasTiger && bIdx > 0)) {
-            const tigerSpeaks = /(বাঘ|হালুম)/.test(speakerRaw);
-            charsInBeat.push(
-              makeAnimalChar({
-                kindKey: 'tiger',
-                spriteId: lineHasChase ? 'tiger_run_attack' : 'tiger_walk_roar',
-                action: lineHasChase ? 'chasing' : 'roar',
-                expression: 'angry',
-                speech: tigerSpeaks ? spokenText : /(হালুম|গর্জন)/.test(lineLow) ? 'হালুম!' : '',
-                voiceEffect: 'dramatic_boss',
+            if (unlinkedCustom) {
+              charsInBeat.push({
+                id: unlinkedCustom.id,
+                name: unlinkedCustom.name,
+                kind: 'sprite_actor',
+                spriteAssetId: unlinkedCustom.id,
                 side: 'right',
-                keyframes: [
-                  { t: 0, x: 0.72, y: 0, facing: -1, scale: 1.02 },
-                  { t: 1, x: lineHasChase ? 0.05 : 0.64, y: 0, facing: -1, scale: 1.04 },
-                ],
-              })
-            );
-          } else if (customMatchedSprites.length > 0) {
-            const sp = customMatchedSprites[0];
-            charsInBeat.push(
-              makeAnimalChar({
-                kindKey: 'custom',
-                customSprite: sp,
-                spriteId: sp.id,
-                action: lineHasChase ? 'run' : 'walk',
-                expression: lineHasChase ? 'angry' : 'happy',
+                expression: 'happy',
+                action: 'idle',
+                prop: 'none',
+                voiceEffect: 'normal',
                 speech: '',
-                side: 'right',
                 keyframes: [
-                  { t: 0, x: 0.72, y: 0, facing: -1, scale: 1 },
-                  { t: 1, x: 0.66, y: 0, facing: -1, scale: 1 },
+                  { t: 0, x: 0.82, y: 0, facing: -1, scale: 1 },
+                  { t: 1, x: 0.78, y: 0, facing: -1, scale: 1 },
                 ],
-              })
-            );
+              });
+            }
           }
 
+          const speakerLabel = getCharacterDisplayName(speakerActor);
           localScenes.push({
             sceneIndex: bIdx,
-            durationSec: Math.max(3.0, Math.min(5.2, 2.4 + spokenText.length * 0.06)),
+            durationSec: Math.max(3.0, Math.min(5.5, 2.4 + spokenText.length * 0.06)),
             theme: sceneBg,
             backgroundAssetId: sceneBg,
-            parallax: lineHasChase ? -0.85 : lineHasSing ? 0.5 : 0.15,
+            parallax: lineHasChase ? -0.7 : lineHasSing ? 0.45 : 0.15,
             camera: lineHasChase ? 'shake' : bIdx % 3 === 1 ? 'zoom_right' : 'wide',
             sfx: lineHasChase ? 'scream_sting' : 'pop',
-            captionTop: line.slice(0, 64),
+            captionTop: parsedLine.hasSpeakerPrefix
+              ? `${speakerLabel}: ${spokenText}`.slice(0, 64)
+              : normalizeScriptActors(line).slice(0, 64),
             effects: lineHasSing
               ? [
                   {
@@ -2189,6 +2669,36 @@ app.post('/api/generate-video', async (req, res) => {
         }
       }
 
+      // Safety net: Guarantee at least 1 valid scene always exists
+      if (localScenes.length === 0) {
+        const fallbackActors: CanonicalActorId[] = activeActors.length > 0 ? activeActors : ['farhan'];
+        localScenes.push({
+          sceneIndex: 0,
+          durationSec: 4.0,
+          theme: mainBgId,
+          backgroundAssetId: mainBgId,
+          parallax: 0.2,
+          camera: 'wide',
+          sfx: 'pop',
+          captionTop: cleanedDisplayScript.slice(0, 64) || 'ফারহান, গরু ও ছাগল',
+          effects: [],
+          sfxCues: [{ t: 0.1, sfx: 'pop' }],
+          characters: fallbackActors.map((actorId, idx) =>
+            buildCanonicalActor({
+              actorId,
+              action: actorId === 'cow' ? 'grazing' : 'talk',
+              expression: 'happy',
+              speech: idx === 0 ? cleanedDisplayScript.slice(0, 90) : '',
+              side: idx === 0 ? 'left' : idx === 1 ? 'right' : 'center',
+              keyframes: [
+                { t: 0, x: idx === 0 ? 0.3 : idx === 1 ? 0.7 : 0.5, y: 0, facing: idx === 1 ? -1 : 1, scale: 1 },
+                { t: 1, x: idx === 0 ? 0.34 : idx === 1 ? 0.66 : 0.5, y: 0, facing: idx === 1 ? -1 : 1, scale: 1 },
+              ],
+            })
+          ),
+        });
+      }
+
       const audioAttached = attachAudioAssetsToScenesAndMeta(
         localScenes,
         normFull,
@@ -2197,15 +2707,18 @@ app.post('/api/generate-video', async (req, res) => {
       const totalDurationSec = Number(
         localScenes.reduce((acc, s) => acc + Number(s.durationSec || 3.5), 0).toFixed(1)
       );
+      const firstLineClean = normalizeScriptActors(rawLines[0] || '').trim();
+      const actorTitleNames = activeActors.map((a) => getCharacterDisplayName(a)).join(', ');
       const localTitle =
-        rawLines[0]?.slice(0, 42) ||
-        `${primaryHumanName} ও ${primaryAnimal === 'cow' ? 'গরু' : primaryAnimal === 'tiger' ? 'বাঘ' : 'বন্ধুর'} কাণ্ড`;
+        firstLineClean.length > 0 && firstLineClean.length <= 36
+          ? firstLineClean
+          : `${actorTitleNames} — কার্টুন গল্প`;
 
-      return res.json({
+      return {
         id: `vid_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         title: localTitle,
         hookBanner: localTitle,
-        category: 'লোকাল স্ক্রিপ্ট',
+        category: 'স্ক্রিপ্ট কার্টুন',
         renderStyle: requestedStyle !== 'auto' ? requestedStyle : 'cartoon_2d',
         aspectRatio: safeAspect,
         musicStyle: audioAttached.musicStyle,
@@ -2214,14 +2727,22 @@ app.post('/api/generate-video', async (req, res) => {
           ? { customBgmAssetId: audioAttached.customBgmAssetId }
           : {}),
         ...(audioAttached.customBgmName ? { customBgmName: audioAttached.customBgmName } : {}),
+        ...(audioAttached.attachedSongId ? { attachedSongId: audioAttached.attachedSongId } : {}),
+        ...(audioAttached.attachedSongName
+          ? { attachedSongName: audioAttached.attachedSongName }
+          : {}),
         storyArc: localScenes.length <= 3 ? 'quick_short' : 'viral_story',
         subtitleStyle: 'reels_bold',
         totalDurationSec,
         scenes: localScenes,
-        fbCaption: `${localTitle} 😂 #RafuFolk #BanglaCartoon`,
+        fbCaption: `${localTitle} 😂 #FarhanCowGoat #BanglaCartoon`,
         createdAt: new Date().toISOString(),
         seed: Math.floor(Math.random() * 900000) + 100000,
-      });
+      };
+    };
+
+    if (isLocalScriptMode) {
+      return res.json(buildLocalVideoFromScript(rawUserScript, rawHint));
     }
 
     const availableBackgrounds = hybridCatalog
@@ -2253,57 +2774,51 @@ app.post('/api/generate-video', async (req, res) => {
     const coreTaskPrompt = isCustomScriptMode
       ? `THE USER WROTE THIS SCRIPT/STORY FREELY:
 """
-${rawUserScript}
+${normalizeScriptActors(rawUserScript)}
 """
 
+STRICT 3-CHARACTER CAST RULE & BILINGUAL DICTIONARY:
+- This app has ONLY THREE characters:
+  1. id="cow" -> "গরু" (aliases: cow, গরু, গুরু, গাভী)
+  2. id="goat" -> "ছাগল" (aliases: goat, ছাগল, খাসি)
+  3. id="farhan" -> "ফারহান" (aliases: farhan, ফারহান, ছেলে)
+- NEVER invent extra characters (no tiger, dog, cat, crow, chacha, boss, etc.). Cast ONLY the mentioned characters from these 3!
+
 YOUR JOB AS AN INDEPENDENT CREATIVE AI ANIMATION DIRECTOR:
-1. You have COMPLETE creative freedom over story pacing, camera angles, comedy/drama timing, visual effects, and choreography — NEVER force preset templates (like bathroom/office memes) onto the user's story! Build everything 100% from the user's script and setting!
-2. Read EVERY setting/environment detail in the script ("পরিষ্কার আকাশ", "গ্রাম", "বাজার", "মাঠ", "নদী", "চা-দোকান", "জঙ্গল", "রেল স্টেশন", etc.):
-   - Pick the best matching "backgroundAssetId" from the Background catalog below.
-   - If the script's setting is NOT in the catalog, invent a clear snake_case "backgroundAssetId" AND write a vivid "backgroundDescription" so our AI auto-draws a bespoke colorful SVG background for that scene!
-3. Cast ONLY the characters that appear in the user's script! Note common Bangladeshi Bengali colloquial/typo spellings: "রফু" = "রাফু", "গুরু" (in rural/field/moo/butt contexts alongside গরু/হাম্বা/গুতু) = "গরু" (cow), "গুতু" = "গুঁতো", "দোড়ানি" = "দৌড়ানি" (chasing away). Keep the user's exact song lyrics or spoken lines faithful (cleaned into natural Bengali).
-4. SPRITE-SHEET ACTORS vs HUMANS:
-   - Whenever গরু (cow), বাঘ (tiger), or রাফু/রফু/ছেলে (Rafu/boy) appear, ALWAYS set kind="sprite_actor", renderStyle="cartoon_2d", and pick the matching 8-frame spriteAssetId per scene action:
-     * গরু: "cow_grass_eating" (grazing/idle/walking calmly), "cow_mooing" (mooing/speaking/হাম্বা), "cow_attacking" (charging/chasing/angry/গুঁতো/তাড়া)
-     * বাঘ: "tiger_walk_roar" (walking/roaring/talking/idle), "tiger_run_attack" (running/chasing/pouncing/attacking)
-     * রাফু / রফু / ছেলে: "rafu_walk_talk" (walking/singing/talking/idle), "rafu_scared" (scared/shocked/crying/panicked), "rafu_running_away" (running away/fleeing/escaping)
-   - Any other character matching our Sprite Actor catalog (কুকুর, ছাগল, বিড়াল, কাক, রিকশা, সিএনজি, or user-uploaded custom sheets): set kind="sprite_actor", renderStyle="cartoon_2d", and set the matching "spriteAssetId" per scene!
-   - Any other human character (ফোক, চাচা, বস, দোকানদার) with NO sprite sheet: set kind="human_rig", pick a fitting "outfitStyle", and animate with articulated limb keyframes.
-5. MULTI-PASS CARTOON CHASE & PARALLAX: Break the script naturally into 2 to 8 expressive scenes (each 2.5–8.5s). Set scene.parallax (e.g. +0.5 when walking right, -0.9 when running left, +0.95 when chasing right) for lively camera scrolling! Whenever an animal/villain chases someone (তাড়া/দৌড়ানি), choreograph TWO exciting chase scenes: Pass 1 exiting off the left edge (x: 0.36 -> -0.22), followed by Pass 2 re-entering from the left edge and sprinting across to exit the right edge (x: -0.18 -> 1.18)!
-6. ANIMAL SOUND DISCIPLINE: Keep cow/tiger speech strictly to natural animal sounds ("হাম্বাআআ!", "হালুম!") unless human speech is explicitly scripted. If an animal acts silently, set speech="".`
-      : `CREATE AN ORIGINAL, 100% COPYRIGHT-FREE BENGALI SHORT VIDEO FREELY:
+1. Build everything 100% faithfully from the user's script and actor interactions!
+2. Read EVERY setting/environment detail in the script ("পরিষ্কার আকাশ", "গ্রাম", "বাজার", "মাঠ", "নদী", "চা-দোকান"):
+   - Pick the best matching "backgroundAssetId" from the Background catalog below (or provide "backgroundDescription" for a fresh SVG background).
+3. ALWAYS set kind="sprite_actor", renderStyle="cartoon_2d", id in ["farhan", "cow", "goat"], and pick the exact matching spriteAssetId per scene action from the 17 PNG sprite sheets:
+   - গরু (cow): "cow_eating" (grazing/calm/idle), "cow_walk" (walking), "cow_talking_mooing" (mooing/talking/হাম্বা), "cow_angry" (angry/mad), "cow_run" (running/chasing/charging/তাড়া), "cow_sit_lie_down" (sitting/lying/resting)
+   - ছাগল (goat): "goat_eating" (grazing/eating), "goat_walk" (walking/idle), "goat_talking" (talking/bleating/মে-এ্যা), "goat_angry" (angry/mad), "goat_run" (running/chasing/fleeing), "goat_scared" (scared/shocked), "goat_sit_lie_down" (sitting/lying/resting)
+   - ফারহান (farhan): "farhan_walk" (walking/singing/talking/idle), "farhan_run" (running/fleeing/chasing), "farhan_jump" (jumping/falling/tripping), "farhan_scared_surprised" (scared/surprised/shocked/crying)
+4. MULTI-PASS CARTOON CHASE & PARALLAX: Break the script naturally into 2 to 8 expressive scenes (each 2.5–8.5s) with dynamic parallax (-1..1). Prefer "feild" for fields/meadows and "village" for village scenes.
+5. VOICE DISCIPLINE: Use "dramatic_boss" for গরু (cow), "cartoon_high" for ছাগল (goat), and "normal" or "panicked" for ফারহান (farhan).`
+      : `CREATE AN ORIGINAL, 100% COPYRIGHT-FREE BENGALI SHORT VIDEO USING ONLY OUR 3 CHARACTERS (ফারহান / গরু / ছাগল):
 ${
   rawHint
-    ? `User idea / prompt: "${rawHint}". Build a vivid, entertaining animated video faithfully around this idea using the available sprite sheets & backgrounds.`
-    : `You have COMPLETE creative freedom! Invent a fresh, relatable, hilarious or heartfelt Bangladeshi short animated story using our available sprite-sheet characters, human puppets, and backgrounds.`
+    ? `User idea / prompt: "${normalizeScriptActors(rawHint)}". Build a vivid, entertaining animated video faithfully around this idea using ONLY the matching characters from [farhan, cow, goat].`
+    : `Invent a fresh, relatable, hilarious Bangladeshi short animated story starring ফারহান (farhan), গরু (cow), and/or ছাগল (goat) using our sprite-sheet assets and colorful backgrounds.`
 }
 ${avoidList}
-1. Choose 2 to 7 scenes freely based on story flow and comedic timing.
-2. Cast matching characters from the Sprite Actor catalog below (kind="sprite_actor") and/or humans (kind="human_rig"), and pair every scene with the best matching Background ("backgroundAssetId") or a fresh "backgroundDescription".`;
+1. Choose 2 to 6 scenes freely based on story flow and comedic timing.
+2. Cast characters ONLY with id in ["farhan", "cow", "goat"] and kind="sprite_actor", pairing every scene with the best Background ("backgroundAssetId").`;
 
     const hybridAssetSpec = `
 AVAILABLE ASSET CATALOG (USER-UPLOADED + BUILT-IN):
 - Backgrounds ("backgroundAssetId"): ${availableBackgrounds || 'none yet (provide backgroundDescription)'}
-  (Optional fallback themes if stick_meme: ${VALID_VIDEO_THEMES.join(', ')})
 - Sprite-Sheet Characters ("spriteAssetId" when kind="sprite_actor"): ${availableSpriteActors || 'none'}
 
 ANIMATION & KEYFRAME DIRECTION RULES:
-- Canvas coordinates: x = 0.0 (left edge) to 1.0 (right edge), center = 0.5. Keep static/resting characters (especially wide animals like cow/tiger) safely inside x = 0.22 to 0.76 so they never clip off screen edges! When entering or exiting offscreen, animate x from/to -0.20 or 1.20.
-- Movement continuity: A chasing character MUST move forward in the direction it faces (e.g., facing -1 moves from right to left, x: 0.74 -> 0.42; NEVER move backward while facing forward!).
-- Vertical y: 0.0 = standing firmly on ground (never below -0.02 for ground poses). Use y = +0.12 to +0.34 for jumping/airborne!
-- facing: 1 = facing right, -1 = facing left. Face the direction of movement or toward the scene partner.
-- For kind="sprite_actor" (all sprite-sheet characters):
-  * Always set kind="sprite_actor" and a valid "spriteAssetId" from the catalog above.
-  * Provide clean keyframes with t, x, y (>=0), facing, rotationDeg (0 upright), scale, expression.
-  * IMPORTANT: Leave "spriteFrame" UNSET during walking/running/moving keyframes so the engine smoothly animates across the sprite sheet frames!
-- For kind="human_rig" (humans):
-  * outfitStyle: "casual" | "lungi_panjabi" | "farmer" | "office_suit" | "student" | "shopkeeper" | "police".
-  * Set keyframes with t, x, y, facing, rotationDeg, curlBall, torsoLeanDeg, headTiltDeg, leftArmDeg, rightArmDeg, leftLegDeg, rightLegDeg, vibrate, heldProp ("none", "smartphone", "tea_cup", "money", "stick", "umbrella", "football", "bucket", "book").
-- Scene "effects": ALWAYS set "targetCharIndex" (0-based index in scene.characters) for "impact_star", "tickle_sparks", "sweat_burst", "dust_puff", and "laugh_burst". Only use "laugh_burst" for actual laughter (if singing, use "tickle_sparks" with text "♪ ♫"). Keep dust_puff near y=0.72!
-- Scene "sfxCues": fire timed SFX at exact comedic/dramatic moments t (0..1) inside the scene.`;
+- Canvas coordinates: x = 0.0 (left edge) to 1.0 (right edge), center = 0.5. Keep resting characters inside x = 0.22 to 0.76 so they never clip off screen edges; for offscreen entrances/exits animate x from/to -0.20 or 1.20.
+- Movement continuity: A moving character MUST face the direction it moves (facing: 1 right, -1 left).
+- Vertical y: 0.0 = ground, y = +0.12 to +0.34 for jumping.
+- For sprite_actor: ALWAYS leave "spriteFrame" UNSET during walking/running/moving keyframes so all sprite sheet frames animate smoothly!
+- Scene "effects": ALWAYS set "targetCharIndex" (0-based index in scene.characters) for character-targeted effects.`;
 
-    const ai = getGeminiClient();
-    const prompt = `${coreTaskPrompt}
+    try {
+      const ai = getGeminiClient();
+      const prompt = `${coreTaskPrompt}
 
 ${hybridAssetSpec}
 
@@ -2311,623 +2826,524 @@ ${styleGuidance}
 ${dialogueInstruction}
 
 COPYRIGHT RULE:
-Everything must be 100% original and copyright-free. Never quote copyrighted movie scripts or songs verbatim; write original natural Bengali dialogue instead.
+Everything must be 100% original and copyright-free. Write original natural Bengali dialogue.
 
 Output JSON with:
 - title: short catchy Bengali title
-- hookBanner: short viral 3-6 word Bengali hook for the top banner
+- hookBanner: short viral 3-6 word Bengali hook
 - category: short Bengali topic label
-- renderStyle: "cartoon_2d" or "stick_meme"
+- renderStyle: "cartoon_2d"
 - musicStyle: "folk" | "comedy" | "quirky" | "dramatic" | "cinematic_parody" | "none"
-- fbCaption: engaging Facebook Reels caption with a question and 2-3 hashtags
-- scenes: array of 2 to 8 scenes with backgroundAssetId (and optional backgroundDescription), parallax (-1..1), character kind/spriteAssetId/outfitStyle, keyframes, effects, and sfxCues.`;
+- fbCaption: engaging Facebook Reels caption with 2-3 hashtags
+- scenes: array of 2 to 8 scenes.`;
 
-    const response = await generateJsonWithRetryAndFallback({
-      ai,
-      contents: prompt,
-      systemInstruction:
-        'You are an independent, creative 2D animation director. Freely direct any story written by the user using their uploaded & built-in sprite-sheet characters (kind="sprite_actor" + spriteAssetId), human puppets (kind="human_rig"), and matching backgrounds (backgroundAssetId or backgroundDescription). Never lock stories into preset memes. Return strictly valid JSON matching the schema.',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          title: { type: Type.STRING },
-          hookBanner: { type: Type.STRING },
-          category: { type: Type.STRING },
-          renderStyle: { type: Type.STRING, enum: ['stick_meme', 'cartoon_2d'] },
-          musicStyle: {
-            type: Type.STRING,
-            enum: ['folk', 'comedy', 'quirky', 'dramatic', 'cinematic_parody', 'none'],
-          },
-          fbCaption: { type: Type.STRING },
-          scenes: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                sceneIndex: { type: Type.INTEGER },
-                durationSec: { type: Type.NUMBER },
-                theme: { type: Type.STRING },
-                backgroundAssetId: { type: Type.STRING },
-                backgroundDescription: { type: Type.STRING },
-                parallax: { type: Type.NUMBER },
-                camera: {
-                  type: Type.STRING,
-                  enum: ['wide', 'zoom_left', 'zoom_right', 'zoom_center', 'shake'],
-                },
-                sfx: {
-                  type: Type.STRING,
-                  enum: [
-                    'none',
-                    'knock_door',
-                    'dramatic_boom',
-                    'scream_sting',
-                    'door_creak',
-                    'splat_funny',
-                    'laugh',
-                    'gasp',
-                    'thunder',
-                    'pour',
-                    'punchline',
-                    'pop',
-                    'sad_trombone',
-                  ],
-                },
-                captionTop: { type: Type.STRING },
-                splitScreen: { type: Type.BOOLEAN },
-                effects: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      t: { type: Type.NUMBER },
-                      duration: { type: Type.NUMBER },
-                      type: {
-                        type: Type.STRING,
-                        enum: [
-                          'impact_star',
-                          'speed_lines',
-                          'tickle_sparks',
-                          'dust_puff',
-                          'sweat_burst',
-                          'laugh_burst',
-                          'screen_shake',
-                        ],
-                      },
-                      x: { type: Type.NUMBER },
-                      y: { type: Type.NUMBER },
-                      text: { type: Type.STRING },
-                      targetCharIndex: { type: Type.INTEGER },
-                    },
-                    required: ['t', 'type', 'x', 'y'],
+      const response = await generateJsonWithRetryAndFallback({
+        ai,
+        contents: prompt,
+        systemInstruction:
+          'You are an independent 2D cartoon director strictly using the 3 canonical characters: farhan (ফারহান), cow (গরু), and goat (ছাগল) with kind="sprite_actor" and matching spriteAssetId. Return strictly valid JSON matching the schema.',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            hookBanner: { type: Type.STRING },
+            category: { type: Type.STRING },
+            renderStyle: { type: Type.STRING, enum: ['cartoon_2d', 'stick_meme'] },
+            musicStyle: {
+              type: Type.STRING,
+              enum: ['folk', 'comedy', 'quirky', 'dramatic', 'cinematic_parody', 'none'],
+            },
+            fbCaption: { type: Type.STRING },
+            scenes: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  sceneIndex: { type: Type.INTEGER },
+                  durationSec: { type: Type.NUMBER },
+                  theme: { type: Type.STRING },
+                  backgroundAssetId: { type: Type.STRING },
+                  backgroundDescription: { type: Type.STRING },
+                  parallax: { type: Type.NUMBER },
+                  camera: {
+                    type: Type.STRING,
+                    enum: ['wide', 'zoom_left', 'zoom_right', 'zoom_center', 'shake'],
                   },
-                },
-                sfxCues: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      t: { type: Type.NUMBER },
-                      sfx: {
-                        type: Type.STRING,
-                        enum: [
-                          'none',
-                          'knock_door',
-                          'dramatic_boom',
-                          'scream_sting',
-                          'door_creak',
-                          'splat_funny',
-                          'laugh',
-                          'gasp',
-                          'thunder',
-                          'pour',
-                          'punchline',
-                          'pop',
-                          'sad_trombone',
-                        ],
-                      },
-                    },
-                    required: ['t', 'sfx'],
+                  sfx: {
+                    type: Type.STRING,
+                    enum: [
+                      'none',
+                      'knock_door',
+                      'dramatic_boom',
+                      'scream_sting',
+                      'door_creak',
+                      'splat_funny',
+                      'laugh',
+                      'gasp',
+                      'thunder',
+                      'pour',
+                      'punchline',
+                      'pop',
+                      'sad_trombone',
+                    ],
                   },
-                },
-                characters: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      id: { type: Type.STRING },
-                      name: { type: Type.STRING },
-                      kind: {
-                        type: Type.STRING,
-                        enum: ['human_rig', 'sprite_actor'],
+                  captionTop: { type: Type.STRING },
+                  splitScreen: { type: Type.BOOLEAN },
+                  effects: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        t: { type: Type.NUMBER },
+                        duration: { type: Type.NUMBER },
+                        type: {
+                          type: Type.STRING,
+                          enum: [
+                            'impact_star',
+                            'speed_lines',
+                            'tickle_sparks',
+                            'dust_puff',
+                            'sweat_burst',
+                            'laugh_burst',
+                            'screen_shake',
+                          ],
+                        },
+                        x: { type: Type.NUMBER },
+                        y: { type: Type.NUMBER },
+                        text: { type: Type.STRING },
+                        targetCharIndex: { type: Type.INTEGER },
                       },
-                      spriteAssetId: { type: Type.STRING },
-                      actorDescription: { type: Type.STRING },
-                      outfitStyle: {
-                        type: Type.STRING,
-                        enum: [
-                          'casual',
-                          'lungi_panjabi',
-                          'farmer',
-                          'office_suit',
-                          'student',
-                          'shopkeeper',
-                          'police',
-                        ],
-                      },
-                      side: { type: Type.STRING, enum: ['left', 'right', 'center'] },
-                      expression: {
-                        type: Type.STRING,
-                        enum: [
-                          'happy',
-                          'laughing',
-                          'shocked',
-                          'angry',
-                          'deadpan',
-                          'confused',
-                          'crying',
-                          'smug',
-                          'wink',
-                          'exhausted',
-                        ],
-                      },
-                      action: { type: Type.STRING },
-                      prop: { type: Type.STRING },
-                      voiceEffect: {
-                        type: Type.STRING,
-                        enum: ['normal', 'panicked', 'dramatic_boss', 'cartoon_high'],
-                      },
-                      speech: { type: Type.STRING },
-                      keyframes: {
-                        type: Type.ARRAY,
-                        items: {
-                          type: Type.OBJECT,
-                          properties: {
-                            t: { type: Type.NUMBER },
-                            x: { type: Type.NUMBER },
-                            y: { type: Type.NUMBER },
-                            facing: { type: Type.INTEGER },
-                            rotationDeg: { type: Type.NUMBER },
-                            curlBall: { type: Type.NUMBER },
-                            torsoLeanDeg: { type: Type.NUMBER },
-                            headTiltDeg: { type: Type.NUMBER },
-                            leftArmDeg: {
-                              type: Type.OBJECT,
-                              properties: {
-                                shoulder: { type: Type.NUMBER },
-                                elbow: { type: Type.NUMBER },
-                              },
-                              required: ['shoulder', 'elbow'],
-                            },
-                            rightArmDeg: {
-                              type: Type.OBJECT,
-                              properties: {
-                                shoulder: { type: Type.NUMBER },
-                                elbow: { type: Type.NUMBER },
-                              },
-                              required: ['shoulder', 'elbow'],
-                            },
-                            leftLegDeg: {
-                              type: Type.OBJECT,
-                              properties: {
-                                hip: { type: Type.NUMBER },
-                                knee: { type: Type.NUMBER },
-                              },
-                              required: ['hip', 'knee'],
-                            },
-                            rightLegDeg: {
-                              type: Type.OBJECT,
-                              properties: {
-                                hip: { type: Type.NUMBER },
-                                knee: { type: Type.NUMBER },
-                              },
-                              required: ['hip', 'knee'],
-                            },
-                            vibrate: { type: Type.NUMBER },
-                            scale: { type: Type.NUMBER },
-                            heldProp: {
-                              type: Type.STRING,
-                              enum: [
-                                'none',
-                                'smartphone',
-                                'tea_cup',
-                                'money',
-                                'stick',
-                                'umbrella',
-                                'football',
-                                'bucket',
-                                'book',
-                              ],
-                            },
-                            expression: {
-                              type: Type.STRING,
-                              enum: [
-                                'happy',
-                                'laughing',
-                                'shocked',
-                                'angry',
-                                'deadpan',
-                                'confused',
-                                'crying',
-                                'smug',
-                                'wink',
-                                'exhausted',
-                              ],
-                            },
-                            spriteFrame: { type: Type.INTEGER },
-                          },
-                          required: ['t', 'x', 'y', 'facing'],
+                      required: ['t', 'type', 'x', 'y'],
+                    },
+                  },
+                  sfxCues: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        t: { type: Type.NUMBER },
+                        sfx: {
+                          type: Type.STRING,
+                          enum: [
+                            'none',
+                            'knock_door',
+                            'dramatic_boom',
+                            'scream_sting',
+                            'door_creak',
+                            'splat_funny',
+                            'laugh',
+                            'gasp',
+                            'thunder',
+                            'pour',
+                            'punchline',
+                            'pop',
+                            'sad_trombone',
+                          ],
                         },
                       },
+                      required: ['t', 'sfx'],
                     },
-                    required: ['id', 'name', 'kind', 'side', 'expression', 'action', 'keyframes'],
+                  },
+                  characters: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        id: { type: Type.STRING, enum: ['farhan', 'cow', 'goat'] },
+                        name: { type: Type.STRING },
+                        kind: {
+                          type: Type.STRING,
+                          enum: ['sprite_actor'],
+                        },
+                        spriteAssetId: { type: Type.STRING },
+                        side: { type: Type.STRING, enum: ['left', 'right', 'center'] },
+                        expression: {
+                          type: Type.STRING,
+                          enum: [
+                            'happy',
+                            'laughing',
+                            'shocked',
+                            'angry',
+                            'deadpan',
+                            'confused',
+                            'crying',
+                            'smug',
+                            'wink',
+                            'exhausted',
+                          ],
+                        },
+                        action: { type: Type.STRING },
+                        prop: { type: Type.STRING },
+                        voiceEffect: {
+                          type: Type.STRING,
+                          enum: ['normal', 'panicked', 'dramatic_boss', 'cartoon_high'],
+                        },
+                        speech: { type: Type.STRING },
+                        keyframes: {
+                          type: Type.ARRAY,
+                          items: {
+                            type: Type.OBJECT,
+                            properties: {
+                              t: { type: Type.NUMBER },
+                              x: { type: Type.NUMBER },
+                              y: { type: Type.NUMBER },
+                              facing: { type: Type.INTEGER },
+                              rotationDeg: { type: Type.NUMBER },
+                              scale: { type: Type.NUMBER },
+                              expression: {
+                                type: Type.STRING,
+                                enum: [
+                                  'happy',
+                                  'laughing',
+                                  'shocked',
+                                  'angry',
+                                  'deadpan',
+                                  'confused',
+                                  'crying',
+                                  'smug',
+                                  'wink',
+                                  'exhausted',
+                                ],
+                              },
+                              spriteFrame: { type: Type.INTEGER },
+                            },
+                            required: ['t', 'x', 'y', 'facing'],
+                          },
+                        },
+                      },
+                      required: ['id', 'name', 'kind', 'side', 'expression', 'action', 'keyframes'],
+                    },
                   },
                 },
+                required: ['sceneIndex', 'durationSec', 'theme', 'camera', 'sfx', 'characters'],
               },
-              required: ['sceneIndex', 'durationSec', 'theme', 'camera', 'sfx', 'characters'],
             },
           },
+          required: ['title', 'hookBanner', 'renderStyle', 'musicStyle', 'fbCaption', 'scenes'],
         },
-        required: ['title', 'hookBanner', 'renderStyle', 'musicStyle', 'fbCaption', 'scenes'],
-      },
-    });
-
-    const rawText = response.text?.trim();
-    if (!rawText) {
-      return res.status(502).json({ error: 'AI থেকে খালি উত্তর এসেছে। আবার চেষ্টা করুন।' });
-    }
-
-    const parsed = JSON.parse(rawText);
-    const fullStoryContext = `${rawUserScript} ${rawHint} ${String(parsed.title || '')} ${JSON.stringify(parsed.scenes || [])}`
-      .toLowerCase()
-      .replace(/গুরু/g, 'গরু');
-
-    const matchesCatalogAsset = hybridCatalog.some((asset) => {
-      const idLow = asset.id.toLowerCase();
-      if (idLow.length >= 2 && fullStoryContext.includes(idLow)) return true;
-      for (const kw of asset.keywords) {
-        const k = kw.toLowerCase().replace(/গুরু/g, 'গরু').trim();
-        if (k.length >= 2 && fullStoryContext.includes(k)) return true;
-      }
-      for (const word of asset.name.toLowerCase().replace(/গুরু/g, 'গরু').split(/[\s,_\-()]+/)) {
-        if (word.length >= 2 && fullStoryContext.includes(word)) return true;
-      }
-      return false;
-    });
-
-    const hasOutdoorOrStorySetting =
-      /(আকাশ|গ্রাম|মাঠ|নদী|বাজার|চা|বাগান|বৃষ্টি|রাস্তা|রেল|স্কুল|বন|জঙ্গল|সাগর|পাহাড়|মেলা|স্টেশন|ছাদ|পার্ক|ঘাস|outdoor|sky|village|meadow|field|river|bazar|forest)/.test(
-        fullStoryContext
-      );
-
-    const anyParsedUsesSpriteOrBg =
-      Array.isArray(parsed.scenes) &&
-      parsed.scenes.some((sc: Record<string, unknown>) => {
-        if (typeof sc.backgroundAssetId === 'string' && sc.backgroundAssetId.trim()) return true;
-        return (
-          Array.isArray(sc.characters) &&
-          sc.characters.some((c: Record<string, unknown>) => c?.kind === 'sprite_actor' || Boolean(c?.spriteAssetId))
-        );
       });
 
-    const chosenStyle =
-      requestedStyle !== 'auto'
-        ? requestedStyle
-        : matchesCatalogAsset || hasOutdoorOrStorySetting || anyParsedUsesSpriteOrBg || parsed.renderStyle === 'cartoon_2d'
-          ? 'cartoon_2d'
-          : 'stick_meme';
-
-    const chosenMusic = [
-      'folk',
-      'comedy',
-      'quirky',
-      'dramatic',
-      'cinematic_parody',
-      'none',
-    ].includes(String(parsed.musicStyle))
-      ? String(parsed.musicStyle)
-      : 'cinematic_parody';
-
-    const knownAssetIds = new Set(hybridCatalog.map((a) => a.id.toLowerCase()));
-    const knownLegacyThemes = new Set<string>([...VALID_VIDEO_THEMES]);
-    const autoSvgCache = new Map<string, { assetId?: string; svg: string }>();
-    const spriteCatalog = hybridCatalog.filter((a) => a.category === 'sprite_actor');
-    const bgCatalog = hybridCatalog.filter((a) => a.category === 'background');
-
-    const scoreAssetMatch = (asset: HybridAssetMeta, queryLower: string, requestedIdLower: string): number => {
-      let score = 0;
-      const idLow = asset.id.toLowerCase();
-      const assetNameLow = asset.name.toLowerCase().replace(/গুরু/g, 'গরু');
-      if (requestedIdLower && idLow === requestedIdLower) {
-        score += asset.source === 'builtin' ? 5 : 8;
-      }
-      for (const kw of asset.keywords) {
-        const k = kw.toLowerCase().replace(/গুরু/g, 'গরু').trim();
-        if (k.length >= 2 && queryLower.includes(k)) {
-          score += asset.source === 'builtin' ? 3 : 7;
-        }
-      }
-      for (const word of assetNameLow.split(/[\s,_\-()]+/)) {
-        if (word.length >= 2 && queryLower.includes(word)) {
-          score += asset.source === 'builtin' ? 2 : 5;
-        }
-      }
-      return score;
-    };
-
-    const selectActionAwareEightFrameId = (
-      charName: string,
-      charAction: string,
-      charExpr: string,
-      charSpeech: string,
-      requestedId: string,
-      sceneCaption: string
-    ): HybridAssetMeta | undefined => {
-      const nameLow = charName.toLowerCase().replace(/গুরু/g, 'গরু');
-      const spLow = requestedId.toLowerCase();
-      const actionLow = charAction.toLowerCase();
-      const ctxLow = `${actionLow} ${charSpeech} ${sceneCaption}`
-        .toLowerCase()
-        .replace(/গুতু/g, 'গুঁতো')
-        .replace(/দোড়ানি/g, 'দৌড়ানি');
-
-      const findById = (id: string) =>
-        spriteCatalog.find((a) => a.id.toLowerCase() === id.toLowerCase());
-
-      if (
-        spLow.startsWith('cow') ||
-        /(গরু|গাভী|ষাঁড়|বাছুর|\bcow\b|\bbull\b|\bcattle\b)/.test(nameLow)
-      ) {
-        const calmGrazingAction = /(graz|eat_grass|eat|idle|calm|rest)/.test(actionLow);
-        const mooCue =
-          spLow === 'cow_mooing' ||
-          /(moo|হাম্বা|ডাক)/.test(actionLow) ||
-          /(moo|হাম্বা|ডাক|talk|speak|কথা)/.test(ctxLow);
-        const attackActionOrCtx = /(attack|charge|butt|chase|গুতো|গুঁতো|তাড়া|তেড়ে|আক্রমণ|ধাক্কা|দৌড়ানি)/.test(
-          ctxLow
+      const rawText = response.text?.trim();
+      if (!rawText) {
+        return res.json(
+          buildLocalVideoFromScript(
+            rawUserScript || rawHint || 'ফারহান, গরু ও ছাগল সবুজ মাঠে আড্ডা দিচ্ছে',
+            rawHint
+          )
         );
-        if (
-          spLow === 'cow_attacking' ||
-          attackActionOrCtx ||
-          (charExpr.toLowerCase() === 'angry' && !calmGrazingAction && !mooCue)
-        ) {
-          return findById('cow_attacking');
-        }
-        if (mooCue || charSpeech.trim().length > 0) {
-          return findById('cow_mooing');
-        }
-        return findById('cow_grass_eating');
       }
 
-      if (
-        spLow.startsWith('tiger') ||
-        /(বাঘ|রয়েল|সিংহ|\btiger\b|\blion\b)/.test(nameLow)
-      ) {
-        if (
-          spLow === 'tiger_run_attack' ||
-          /(run|attack|chase|pounce|jump|charge|দৌড়|তাড়া|ঝাঁপ|আক্রমণ|শিকার)/.test(ctxLow)
-        ) {
-          return findById('tiger_run_attack');
-        }
-        return findById('tiger_walk_roar');
-      }
-
-      if (
-        spLow.startsWith('rafu') ||
-        spLow === 'boy_scared' ||
-        /(রাফু|রফু|rafu|rofu|ছেলে|বালক|\bboy\b)/.test(nameLow)
-      ) {
-        if (
-          spLow === 'rafu_running_away' ||
-          /(run|flee|escape|দৌড়|পালা|ভাগ)/.test(ctxLow)
-        ) {
-          return findById('rafu_running_away');
-        }
-        if (
-          spLow === 'rafu_scared' ||
-          spLow === 'boy_scared' ||
-          ['shocked', 'crying', 'exhausted', 'confused'].includes(charExpr.toLowerCase()) ||
-          /(scared|shocked|afraid|fear|panick|scream|jump|cry|ভয়|আতঙ্ক|চমক|কান্না|ওরে|বাঁচাও)/.test(ctxLow)
-        ) {
-          return findById('rafu_scared');
-        }
-        return findById('rafu_walk_talk');
-      }
-
-      return undefined;
-    };
-
-    const pickBestSpriteForContext = (
-      charName: string,
-      charContext: string,
-      requestedSpriteId: string
-    ): HybridAssetMeta | undefined => {
-      const normalizedQuery = `${charName} ${charContext}`.toLowerCase().replace(/গুরু/g, 'গরু');
-      const reqLow = requestedSpriteId.toLowerCase();
-      const requestedAsset = spriteCatalog.find((a) => a.id.toLowerCase() === reqLow);
-
-      let best: HybridAssetMeta | undefined;
-      let bestScore = 0;
-
-      for (const asset of spriteCatalog) {
-        const multiFrameBonus = (asset.frameCount || 1) >= 8 ? 3 : 0;
-        const score = scoreAssetMatch(asset, normalizedQuery, reqLow) + multiFrameBonus;
-        if (score > bestScore && score > multiFrameBonus) {
-          bestScore = score;
-          best = asset;
-        }
-      }
-
-      if (bestScore > 0) return best;
-      return requestedAsset;
-    };
-
-    const nameMatchesSpriteCatalog = (charName: string): HybridAssetMeta | undefined => {
-      const cleanName = charName.toLowerCase().replace(/গুরু/g, 'গরু').trim();
-      if (!cleanName) return undefined;
-      const eightFrameDefault = selectActionAwareEightFrameId(charName, '', '', '', '', '');
-      if (eightFrameDefault) return eightFrameDefault;
-      let best: HybridAssetMeta | undefined;
-      let bestScore = 0;
-      for (const asset of spriteCatalog) {
-        const score = scoreAssetMatch(asset, cleanName, cleanName);
-        if (score > bestScore) {
-          bestScore = score;
-          best = asset;
-        }
-      }
-      return bestScore >= 3 ? best : undefined;
-    };
-
-    const pickBestBackgroundForContext = (
-      sceneText: string,
-      requestedBgId: string,
-      requestedDesc: string
-    ): HybridAssetMeta | undefined => {
-      const reqLow = requestedBgId.toLowerCase();
-      const exact = bgCatalog.find((a) => a.id.toLowerCase() === reqLow);
-      const query = `${sceneText} ${requestedDesc} ${requestedBgId.replace(/_/g, ' ')}`
+      const parsed = JSON.parse(rawText);
+      const fullStoryContext = `${normalizeScriptActors(rawUserScript)} ${normalizeScriptActors(rawHint)} ${String(parsed.title || '')} ${JSON.stringify(parsed.scenes || [])}`
         .toLowerCase()
         .replace(/গুরু/g, 'গরু');
 
-      let best: HybridAssetMeta | undefined;
-      let bestScore = 0;
-      for (const asset of bgCatalog) {
-        const score = scoreAssetMatch(asset, query, reqLow);
-        if (score > bestScore) {
-          bestScore = score;
-          best = asset;
+      const chosenStyle = requestedStyle !== 'auto' ? requestedStyle : 'cartoon_2d';
+      const chosenMusic = [
+        'folk',
+        'comedy',
+        'quirky',
+        'dramatic',
+        'cinematic_parody',
+        'none',
+      ].includes(String(parsed.musicStyle))
+        ? String(parsed.musicStyle)
+        : 'comedy';
+
+      const knownAssetIds = new Set(hybridCatalog.map((a) => a.id.toLowerCase()));
+      const knownLegacyThemes = new Set<string>([...VALID_VIDEO_THEMES]);
+      const autoSvgCache = new Map<string, { assetId?: string; svg: string }>();
+      const spriteCatalog = hybridCatalog.filter((a) => a.category === 'sprite_actor');
+      const bgCatalog = hybridCatalog.filter((a) => a.category === 'background');
+
+      const scoreAssetMatch = (asset: HybridAssetMeta, queryLower: string, requestedIdLower: string): number => {
+        let score = 0;
+        const idLow = asset.id.toLowerCase();
+        const assetNameLow = asset.name.toLowerCase().replace(/গুরু/g, 'গরু');
+        if (requestedIdLower && idLow === requestedIdLower) {
+          score += asset.source === 'builtin' ? 5 : 8;
         }
-      }
-      if (exact && !requestedDesc && bestScore <= 5) return exact;
-      if (bestScore >= 3) return best;
-      return exact;
-    };
-
-    const rawScenes = (Array.isArray(parsed.scenes) ? parsed.scenes : []).slice(0, 8);
-    const scenes = [];
-
-    for (let idx = 0; idx < rawScenes.length; idx++) {
-      const sc = rawScenes[idx] as Record<string, unknown>;
-      const bgId = typeof sc.backgroundAssetId === 'string' ? sc.backgroundAssetId.trim() : '';
-      const bgDesc =
-        typeof sc.backgroundDescription === 'string' ? sc.backgroundDescription.trim() : '';
-      let themeVal = typeof sc.theme === 'string' ? sc.theme.trim() : 'clear_day_sky';
-      let resolvedBgId = bgId || themeVal;
-      let backgroundInlineSvg: string | undefined;
-
-      const sceneTextLow = `${String(sc.captionTop || '')} ${bgDesc}`
-        .toLowerCase()
-        .replace(/গুরু/g, 'গরু');
-
-      const matchedBgAsset = pickBestBackgroundForContext(
-        `${sceneTextLow} ${rawUserScript}`,
-        resolvedBgId,
-        bgDesc
-      );
-
-      // Upgrade stick-room defaults to matching catalog background or outdoor sky when story is cartoon_2d
-      if (
-        chosenStyle === 'cartoon_2d' &&
-        (!resolvedBgId || ['room_door', 'bathroom_rush', 'bedroom_night'].includes(resolvedBgId))
-      ) {
-        if (matchedBgAsset) {
-          resolvedBgId = matchedBgAsset.id;
-          themeVal = matchedBgAsset.id;
-        } else if (hasOutdoorOrStorySetting || matchesCatalogAsset) {
-          resolvedBgId = /(ঘাস|মাঠ|meadow|field|cow|গরু|ছাগল)/.test(`${sceneTextLow} ${rawUserScript}`.toLowerCase())
-            ? 'field_meadow'
-            : 'clear_day_sky';
-          themeVal = resolvedBgId;
-        }
-      } else if (matchedBgAsset && knownAssetIds.has(matchedBgAsset.id.toLowerCase())) {
-        // Use matched uploaded/builtin catalog background when requested id isn't explicitly a brand-new environment
-        if (!bgDesc || knownAssetIds.has(resolvedBgId.toLowerCase())) {
-          resolvedBgId = matchedBgAsset.id;
-          themeVal = matchedBgAsset.id;
-        }
-      }
-
-      // Auto-generate missing custom background SVG if AI requested a brand-new environment
-      if (
-        chosenStyle === 'cartoon_2d' &&
-        resolvedBgId &&
-        !knownAssetIds.has(resolvedBgId.toLowerCase()) &&
-        !knownLegacyThemes.has(resolvedBgId) &&
-        (bgDesc || bgId)
-      ) {
-        const cacheKey = `bg:${resolvedBgId.toLowerCase()}`;
-        if (autoSvgCache.has(cacheKey)) {
-          const cached = autoSvgCache.get(cacheKey)!;
-          if (cached.assetId) resolvedBgId = cached.assetId;
-          backgroundInlineSvg = cached.svg;
-        } else {
-          try {
-            const gen = await generateAndSaveHybridSvgAsset({
-              prompt: bgDesc || resolvedBgId.replace(/_/g, ' '),
-              category: 'background',
-              requestedId: resolvedBgId,
-              name: bgDesc ? bgDesc.slice(0, 40) : resolvedBgId,
-              saveToLibrary: true,
-            });
-            if (gen.asset) {
-              resolvedBgId = gen.asset.id;
-              knownAssetIds.add(gen.asset.id.toLowerCase());
-            }
-            backgroundInlineSvg = gen.svg;
-            autoSvgCache.set(cacheKey, { assetId: resolvedBgId, svg: gen.svg });
-          } catch {
-            // Graceful fallback to procedural background if rate-limited
+        for (const kw of asset.keywords) {
+          const k = kw.toLowerCase().replace(/গুরু/g, 'গরু').trim();
+          if (k.length >= 2 && queryLower.includes(k)) {
+            score += asset.source === 'builtin' ? 3 : 7;
           }
         }
+        for (const word of assetNameLow.split(/[\s,_\-()]+/)) {
+          if (word.length >= 2 && queryLower.includes(word)) {
+            score += asset.source === 'builtin' ? 2 : 5;
+          }
+        }
+        return score;
+      };
+
+      const selectActionAwareActorSprite = (
+        actorId: CanonicalActorId,
+        charAction: string,
+        charExpr: string,
+        charSpeech: string,
+        requestedId: string,
+        sceneCaption: string
+      ): HybridAssetMeta | undefined => {
+        const spLow = requestedId.toLowerCase();
+        const actionLow = charAction.toLowerCase();
+        const exprLow = charExpr.toLowerCase();
+        const ctxLow = `${actionLow} ${charSpeech} ${sceneCaption}`
+          .toLowerCase()
+          .replace(/গুতু/g, 'গুঁতো')
+          .replace(/দোড়ানি/g, 'দৌড়ানি');
+
+        const findById = (id: string) =>
+          spriteCatalog.find((a) => a.id.toLowerCase() === id.toLowerCase());
+
+        if (actorId === 'cow') {
+          if (
+            spLow === 'cow_sit_lie_down' ||
+            /(sit|lie|rest|sleep|বসা|বসে|শুয়ে|বিশ্রাম|ঘুম)/.test(actionLow)
+          ) {
+            return findById('cow_sit_lie_down');
+          }
+          if (
+            spLow === 'cow_run' ||
+            spLow === 'cow_attacking' ||
+            /(run|flee|chase|charge|attack|dour|দৌড়|তাড়া|দৌড়ানি)/.test(actionLow) ||
+            /(তাড়া|দৌড়ানি|দৌড়|তেড়ে|আক্রমণ|ধাক্কা|\brun(?:ning)?\b|\bchas(?:e|ing)\b)/.test(ctxLow)
+          ) {
+            return findById('cow_run');
+          }
+          if (
+            spLow === 'cow_angry' ||
+            /(angry|mad|butt|গুতো|গুঁতো|রাগ|রেগে)/.test(ctxLow) ||
+            exprLow === 'angry'
+          ) {
+            return findById('cow_angry');
+          }
+          if (
+            spLow === 'cow_talking_mooing' ||
+            spLow === 'cow_mooing' ||
+            /(moo|talk|speak|হাম্বা|ডাক|কথা)/.test(ctxLow) ||
+            charSpeech.trim().length > 0
+          ) {
+            return findById('cow_talking_mooing');
+          }
+          if (spLow === 'cow_walk' || /(walk|হাঁট)/.test(actionLow)) {
+            return findById('cow_walk');
+          }
+          return findById('cow_eating');
+        }
+
+        if (actorId === 'goat') {
+          if (
+            spLow === 'goat_sit_lie_down' ||
+            /(sit|lie|rest|sleep|বসা|বসে|শুয়ে|বিশ্রাম|ঘুম)/.test(actionLow)
+          ) {
+            return findById('goat_sit_lie_down');
+          }
+          if (
+            spLow === 'goat_run' ||
+            /(run|flee|escape|chase|দৌড়|পালা|ভাগ|তাড়া)/.test(actionLow) ||
+            /(দৌড়|পালা|ভাগ|তাড়া|\brun(?:ning)?\b|\bflee(?:ing)?\b|\bchas(?:e|ing)\b)/.test(ctxLow)
+          ) {
+            return findById('goat_run');
+          }
+          if (
+            spLow === 'goat_scared' ||
+            ['shocked', 'crying', 'exhausted'].includes(exprLow) ||
+            /(scared|shocked|afraid|fear|panick|ভয়|আতঙ্ক|চমক|বাঁচাও)/.test(ctxLow)
+          ) {
+            return findById('goat_scared');
+          }
+          if (
+            spLow === 'goat_angry' ||
+            exprLow === 'angry' ||
+            /(angry|mad|butt|গুতো|গুঁতো|রাগ|রেগে)/.test(ctxLow)
+          ) {
+            return findById('goat_angry');
+          }
+          if (
+            spLow === 'goat_talking' ||
+            /(talk|speak|bleat|মে-এ্যা|ডাক|কথা)/.test(ctxLow) ||
+            charSpeech.trim().length > 0
+          ) {
+            return findById('goat_talking');
+          }
+          if (spLow === 'goat_eating' || /(eat|graz|ঘাস|খাচ্ছে)/.test(ctxLow)) {
+            return findById('goat_eating');
+          }
+          return findById('goat_walk');
+        }
+
+        if (spLow === 'farhan_jump' || /(jump|fall|trip|লাফ|পড়ে)/.test(ctxLow)) {
+          return findById('farhan_jump');
+        }
+        if (
+          spLow === 'farhan_run' ||
+          spLow === 'farhan_running_away' ||
+          spLow === 'rafu_running_away' ||
+          /(run|flee|escape|chase|দৌড়|পালা|ভাগ)/.test(ctxLow)
+        ) {
+          return findById('farhan_run');
+        }
+        if (
+          spLow === 'farhan_scared_surprised' ||
+          spLow === 'farhan_scared' ||
+          spLow === 'rafu_scared' ||
+          spLow === 'boy_scared' ||
+          ['shocked', 'crying', 'exhausted', 'confused'].includes(exprLow) ||
+          /(scared|surprised|shocked|afraid|fear|panick|scream|jump|cry|ভয়|অবাক|আতঙ্ক|চমক|কান্না|ওরে|বাঁচাও)/.test(ctxLow)
+        ) {
+          return findById('farhan_scared_surprised');
+        }
+        return findById('farhan_walk');
+      };
+
+      const pickBestBackgroundForContext = (
+        sceneText: string,
+        requestedBgId: string,
+        requestedDesc: string
+      ): HybridAssetMeta | undefined => {
+        const reqLow = requestedBgId.toLowerCase();
+        const exact = bgCatalog.find((a) => a.id.toLowerCase() === reqLow);
+        const query = `${sceneText} ${requestedDesc} ${requestedBgId.replace(/_/g, ' ')}`
+          .toLowerCase()
+          .replace(/গুরু/g, 'গরু');
+
+        let best: HybridAssetMeta | undefined;
+        let bestScore = 0;
+        for (const asset of bgCatalog) {
+          const score = scoreAssetMatch(asset, query, reqLow);
+          if (score > bestScore) {
+            bestScore = score;
+            best = asset;
+          }
+        }
+        if (exact && !requestedDesc && bestScore <= 5) return exact;
+        if (bestScore >= 3) return best;
+        return exact;
+      };
+
+      const rawScenes = (Array.isArray(parsed.scenes) ? parsed.scenes : []).slice(0, 8);
+      if (rawScenes.length === 0) {
+        return res.json(
+          buildLocalVideoFromScript(
+            rawUserScript || rawHint || 'ফারহান, গরু ও ছাগল সবুজ মাঠে আড্ডা দিচ্ছে',
+            rawHint
+          )
+        );
       }
 
-      const rawChars = Array.isArray(sc.characters)
-        ? (sc.characters as Array<Record<string, unknown>>)
-        : [];
-      const resolvedChars = [];
-      for (const ch of rawChars) {
-        const nextCh = { ...ch };
-        nextCh.id = String(nextCh.id || 'actor');
-        nextCh.action = String(nextCh.action || 'idle');
-        nextCh.prop = String(nextCh.prop || 'none');
+      const scenes = [];
 
-        const charName = String(nextCh.name || '');
-        const spId =
-          typeof nextCh.spriteAssetId === 'string' ? nextCh.spriteAssetId.trim() : '';
-        const spDesc =
-          typeof nextCh.actorDescription === 'string' ? nextCh.actorDescription.trim() : '';
-        const charSpeech = String(nextCh.speech || '');
-        const charExpr = String(nextCh.expression || 'happy');
+      for (let idx = 0; idx < rawScenes.length; idx++) {
+        const sc = rawScenes[idx] as Record<string, unknown>;
+        const bgId = typeof sc.backgroundAssetId === 'string' ? sc.backgroundAssetId.trim() : '';
+        const bgDesc =
+          typeof sc.backgroundDescription === 'string' ? sc.backgroundDescription.trim() : '';
+        let themeVal = typeof sc.theme === 'string' ? sc.theme.trim() : 'feild';
+        let resolvedBgId = bgId || themeVal;
+        let backgroundInlineSvg: string | undefined;
 
-        // Priority 1: Action-aware 8-frame sheets for গরু, বাঘ, রাফু/রফু/ছেলে
-        const eightFrameMatch = selectActionAwareEightFrameId(
-          charName,
-          String(nextCh.action),
-          charExpr,
-          charSpeech,
-          spId,
-          String(sc.captionTop || '')
+        const sceneTextLow = `${String(sc.captionTop || '')} ${bgDesc}`
+          .toLowerCase()
+          .replace(/গুরু/g, 'গরু');
+
+        const matchedBgAsset = pickBestBackgroundForContext(
+          `${sceneTextLow} ${rawUserScript}`,
+          resolvedBgId,
+          bgDesc
         );
 
-        // Strictly separate human_rig from sprite_actor unless character matches 8-frame sheets or catalog sprite
-        const nameSpriteMatch = eightFrameMatch || nameMatchesSpriteCatalog(charName);
-        const shouldResolveAsSprite =
-          Boolean(eightFrameMatch) ||
-          nextCh.kind === 'sprite_actor' ||
-          Boolean(spId) ||
-          Boolean(nameSpriteMatch);
+        if (matchedBgAsset && knownAssetIds.has(matchedBgAsset.id.toLowerCase())) {
+          if (!bgDesc || knownAssetIds.has(resolvedBgId.toLowerCase())) {
+            resolvedBgId = matchedBgAsset.id;
+            themeVal = matchedBgAsset.id;
+          }
+        } else if (
+          !resolvedBgId ||
+          ['room_door', 'bathroom_rush', 'bedroom_night'].includes(resolvedBgId)
+        ) {
+          resolvedBgId = 'feild';
+          themeVal = 'feild';
+        }
 
-        if (shouldResolveAsSprite) {
-          const charCtx = `${spDesc} ${String(nextCh.action || '')} ${charSpeech}`;
-          const matchedSprite =
-            eightFrameMatch ||
-            pickBestSpriteForContext(charName, charCtx, spId) ||
-            nameSpriteMatch;
+        if (
+          resolvedBgId &&
+          !knownAssetIds.has(resolvedBgId.toLowerCase()) &&
+          !knownLegacyThemes.has(resolvedBgId) &&
+          (bgDesc || bgId)
+        ) {
+          const cacheKey = `bg:${resolvedBgId.toLowerCase()}`;
+          if (autoSvgCache.has(cacheKey)) {
+            const cached = autoSvgCache.get(cacheKey)!;
+            if (cached.assetId) resolvedBgId = cached.assetId;
+            backgroundInlineSvg = cached.svg;
+          } else {
+            try {
+              const gen = await generateAndSaveHybridSvgAsset({
+                prompt: bgDesc || resolvedBgId.replace(/_/g, ' '),
+                category: 'background',
+                requestedId: resolvedBgId,
+                name: bgDesc ? bgDesc.slice(0, 40) : resolvedBgId,
+                saveToLibrary: true,
+              });
+              if (gen.asset) {
+                resolvedBgId = gen.asset.id;
+                knownAssetIds.add(gen.asset.id.toLowerCase());
+              }
+              backgroundInlineSvg = gen.svg;
+              autoSvgCache.set(cacheKey, { assetId: resolvedBgId, svg: gen.svg });
+            } catch {
+              resolvedBgId = 'feild';
+              themeVal = 'feild';
+            }
+          }
+        }
 
+        const rawChars = Array.isArray(sc.characters)
+          ? (sc.characters as Array<Record<string, unknown>>)
+          : [];
+        const resolvedChars = [];
+        for (const ch of rawChars) {
+          const nextCh = { ...ch };
+          const charNameRaw = String(nextCh.name || '');
+          const spId =
+            typeof nextCh.spriteAssetId === 'string' ? nextCh.spriteAssetId.trim() : '';
+
+          // Enforce ONLY the 3 canonical actors: farhan | cow | goat
+          const canonicalId =
+            tryResolveActorId(spId) ||
+            tryResolveActorId(charNameRaw) ||
+            resolveCanonicalCharacterId(String(nextCh.id || charNameRaw), 'farhan');
+
+          nextCh.id = canonicalId;
+          nextCh.name = getCharacterDisplayName(canonicalId);
           nextCh.kind = 'sprite_actor';
+          nextCh.action = String(nextCh.action || 'idle');
+          nextCh.prop = String(nextCh.prop || 'none');
+
+          const charSpeech = normalizeScriptActors(String(nextCh.speech || ''));
+          nextCh.speech = charSpeech;
+          const charExpr = String(nextCh.expression || 'happy');
+
+          // Preserve user-uploaded custom sprite if explicitly assigned; otherwise pick action-aware built-in sheet
+          const customAssigned = spId
+            ? spriteCatalog.find(
+                (a) => a.id.toLowerCase() === spId.toLowerCase() && a.source !== 'builtin'
+              )
+            : undefined;
+          const matchedSprite =
+            customAssigned ||
+            selectActionAwareActorSprite(
+              canonicalId,
+              String(nextCh.action),
+              charExpr,
+              charSpeech,
+              spId,
+              String(sc.captionTop || '')
+            );
+
           if (matchedSprite) {
             nextCh.spriteAssetId = matchedSprite.id;
-            // Clear static spriteFrame pins on 8-frame sheets so all 8 frames animate smoothly
             if ((matchedSprite.frameCount || 1) > 4 && Array.isArray(nextCh.keyframes)) {
               nextCh.keyframes = nextCh.keyframes.map((kf) => {
                 if (kf && typeof kf === 'object') {
@@ -2938,89 +3354,140 @@ Output JSON with:
                 return kf;
               });
             }
-          } else if (spId && !knownAssetIds.has(spId.toLowerCase())) {
-            const cacheKey = `actor:${spId.toLowerCase()}`;
-            if (autoSvgCache.has(cacheKey)) {
-              const cached = autoSvgCache.get(cacheKey)!;
-              if (cached.assetId) nextCh.spriteAssetId = cached.assetId;
-              nextCh.inlineSvg = cached.svg;
-            } else {
-              try {
-                const gen = await generateAndSaveHybridSvgAsset({
-                  prompt: spDesc || String(nextCh.name || spId.replace(/_/g, ' ')),
-                  category: 'sprite_actor',
-                  requestedId: spId,
-                  name: String(nextCh.name || spId),
-                  saveToLibrary: true,
-                });
-                if (gen.asset) {
-                  nextCh.spriteAssetId = gen.asset.id;
-                  knownAssetIds.add(gen.asset.id.toLowerCase());
-                }
-                nextCh.inlineSvg = gen.svg;
-                autoSvgCache.set(cacheKey, {
-                  assetId: typeof nextCh.spriteAssetId === 'string' ? nextCh.spriteAssetId : spId,
-                  svg: gen.svg,
-                });
-              } catch {
-                // Keep inline fallback silently
-              }
+          }
+
+          if (canonicalId === 'goat') {
+            if (!nextCh.voiceEffect || nextCh.voiceEffect === 'normal') {
+              nextCh.voiceEffect = 'cartoon_high';
+            }
+          } else if (canonicalId === 'cow') {
+            if (!nextCh.voiceEffect || nextCh.voiceEffect === 'normal') {
+              nextCh.voiceEffect = 'dramatic_boss';
+            }
+          } else if (!nextCh.voiceEffect) {
+            nextCh.voiceEffect = 'normal';
+          }
+
+          if (Array.isArray(nextCh.keyframes) && nextCh.keyframes.length >= 2) {
+            const kfs = nextCh.keyframes as Array<Record<string, unknown>>;
+            const firstX = Number(kfs[0]?.x);
+            const lastX = Number(kfs[kfs.length - 1]?.x);
+            const totalDx = lastX - firstX;
+            if (Number.isFinite(totalDx) && Math.abs(totalDx) > 0.14) {
+              const expectedFacing = totalDx > 0 ? 1 : -1;
+              nextCh.keyframes = kfs.map((kf) => ({ ...kf, facing: expectedFacing }));
             }
           }
-        } else {
-          nextCh.kind = 'human_rig';
-          delete nextCh.spriteAssetId;
+
+          delete nextCh.actorDescription;
+          resolvedChars.push(nextCh);
         }
-        delete nextCh.actorDescription;
-        resolvedChars.push(nextCh);
+
+        const existingEffects = Array.isArray(sc.effects)
+          ? ([...sc.effects] as Array<Record<string, unknown>>)
+          : [];
+
+        const cleanedScene: Record<string, unknown> = {
+          ...sc,
+          sceneIndex: idx,
+          durationSec: Math.max(2.2, Math.min(9.5, Number(sc.durationSec) || 4.0)),
+          theme: themeVal || resolvedBgId || 'feild',
+          backgroundAssetId: resolvedBgId || undefined,
+          ...(backgroundInlineSvg ? { backgroundInlineSvg } : {}),
+          captionTop: normalizeScriptActors(String(sc.captionTop || '')),
+          effects: existingEffects,
+          characters: resolvedChars,
+        };
+        delete cleanedScene.backgroundDescription;
+        scenes.push(cleanedScene);
       }
 
-      const cleanedScene: Record<string, unknown> = {
-        ...sc,
-        sceneIndex: idx,
-        durationSec: Math.max(2.2, Math.min(9.5, Number(sc.durationSec) || 4.0)),
-        theme: themeVal || resolvedBgId || 'clear_day_sky',
-        backgroundAssetId: resolvedBgId || undefined,
-        ...(backgroundInlineSvg ? { backgroundInlineSvg } : {}),
-        characters: resolvedChars,
-      };
-      delete cleanedScene.backgroundDescription;
-      scenes.push(cleanedScene);
+      const rawSingingMention = /(গান|গাই|সুর|গুনগুন|\bsing(?:ing|s)?\b)/.test(rawUserScript.toLowerCase());
+      if (rawSingingMention && scenes.length > 0) {
+        const sc0 = scenes[0] as Record<string, unknown>;
+        const sc0Chars = Array.isArray(sc0.characters)
+          ? (sc0.characters as Array<Record<string, unknown>>)
+          : [];
+        const alreadyMarked = scenes.some(
+          (s) =>
+            Array.isArray(s.characters) &&
+            (s.characters as Array<Record<string, unknown>>).some((c) =>
+              /(\bsing(?:ing|s)?\b|গান|গাই)/.test(String(c.action || '').toLowerCase())
+            )
+        );
+        if (!alreadyMarked && sc0Chars.length > 0) {
+          sc0Chars[0].action = 'singing';
+          if (sc0Chars[0].voiceEffect === 'panicked') {
+            sc0Chars[0].voiceEffect = 'normal';
+          }
+          const fxList = Array.isArray(sc0.effects)
+            ? (sc0.effects as Array<Record<string, unknown>>)
+            : [];
+          if (!fxList.some((fx) => fx.type === 'tickle_sparks')) {
+            fxList.push({
+              t: 0.15,
+              duration: 0.85,
+              type: 'tickle_sparks',
+              x: 0.32,
+              y: 0.42,
+              text: '♪ ♫',
+              targetCharIndex: 0,
+            });
+            sc0.effects = fxList;
+          }
+        }
+      }
+
+      const audioAttached = attachAudioAssetsToScenesAndMeta(
+        scenes,
+        fullStoryContext,
+        chosenMusic
+      );
+
+      const totalDurationSec = Number(
+        scenes
+          .reduce((acc: number, s) => acc + Number(s.durationSec || 4.0), 0)
+          .toFixed(1)
+      );
+
+      return res.json({
+        id: `vid_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        title: normalizeScriptActors(String(parsed.title || 'ফারহান, গরু ও ছাগলের কাণ্ড')),
+        hookBanner: normalizeScriptActors(String(parsed.hookBanner || parsed.title || 'ফারহান, গরু ও ছাগলের মজার কাণ্ড 🤣')),
+        category: String(parsed.category || (isCustomScriptMode ? 'নিজস্ব স্ক্রিপ্ট' : 'বাংলা কমেডি')),
+        renderStyle: chosenStyle,
+        aspectRatio: safeAspect,
+        musicStyle: audioAttached.musicStyle,
+        ...(audioAttached.customBgmUrl ? { customBgmUrl: audioAttached.customBgmUrl } : {}),
+        ...(audioAttached.customBgmAssetId
+          ? { customBgmAssetId: audioAttached.customBgmAssetId }
+          : {}),
+        ...(audioAttached.customBgmName ? { customBgmName: audioAttached.customBgmName } : {}),
+        ...(audioAttached.attachedSongId ? { attachedSongId: audioAttached.attachedSongId } : {}),
+        ...(audioAttached.attachedSongName
+          ? { attachedSongName: audioAttached.attachedSongName }
+          : {}),
+        storyArc: scenes.length <= 3 ? 'quick_short' : 'viral_story',
+        subtitleStyle: chosenStyle === 'stick_meme' ? 'meme_clean' : 'reels_bold',
+        totalDurationSec,
+        scenes,
+        fbCaption: normalizeScriptActors(String(parsed.fbCaption || 'কার সাথে এমন হয়েছে? 😂 #FarhanCowGoat #BanglaCartoon')),
+        createdAt: new Date().toISOString(),
+        seed: Math.floor(Math.random() * 900000) + 100000,
+      });
+    } catch (aiErr) {
+      // Zero-blocker safety: NEVER let an AI/key/parse error trap the user's script!
+      console.warn(
+        'AI video generation fallback to local script director:',
+        aiErr instanceof Error ? aiErr.message : aiErr
+      );
+      return res.json(
+        buildLocalVideoFromScript(
+          rawUserScript || rawHint || 'ফারহান, গরু ও ছাগল সবুজ মাঠে আড্ডা দিচ্ছে',
+          rawHint
+        )
+      );
     }
-
-    const audioAttached = attachAudioAssetsToScenesAndMeta(
-      scenes,
-      fullStoryContext,
-      chosenMusic
-    );
-
-    const totalDurationSec = Number(
-      scenes
-        .reduce((acc: number, s) => acc + Number(s.durationSec || 4.0), 0)
-        .toFixed(1)
-    );
-
-    return res.json({
-      id: `vid_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      title: String(parsed.title || 'বন্ধুর মজার কাণ্ড'),
-      hookBanner: String(parsed.hookBanner || parsed.title || 'বন্ধুর যখন এমন হয় 🤣'),
-      category: String(parsed.category || (isCustomScriptMode ? 'নিজস্ব স্ক্রিপ্ট' : 'বাংলা কমেডি')),
-      renderStyle: chosenStyle,
-      aspectRatio: safeAspect,
-      musicStyle: audioAttached.musicStyle,
-      ...(audioAttached.customBgmUrl ? { customBgmUrl: audioAttached.customBgmUrl } : {}),
-      ...(audioAttached.customBgmAssetId
-        ? { customBgmAssetId: audioAttached.customBgmAssetId }
-        : {}),
-      ...(audioAttached.customBgmName ? { customBgmName: audioAttached.customBgmName } : {}),
-      storyArc: scenes.length <= 3 ? 'quick_short' : 'viral_story',
-      subtitleStyle: chosenStyle === 'stick_meme' ? 'meme_clean' : 'reels_bold',
-      totalDurationSec,
-      scenes,
-      fbCaption: String(parsed.fbCaption || 'কার সাথে এমন হয়েছে? 😂 #RafuFolk #BanglaMeme'),
-      createdAt: new Date().toISOString(),
-      seed: Math.floor(Math.random() * 900000) + 100000,
-    });
   } catch (err) {
     const friendly = formatFriendlyGeminiError(err);
     console.error('Generate video error:', err);
@@ -3033,59 +3500,28 @@ Output JSON with:
  * ========================================================================== */
 
 const CHARACTER_VOICE_MAP: Record<
-  string,
+  CanonicalActorId,
   { edgeVoice: string; geminiVoice: string; geminiStyle: string }
 > = {
-  rafu: {
+  farhan: {
     edgeVoice: 'bn-BD-PradeepNeural',
     geminiVoice: 'Puck',
     geminiStyle: 'Animated, energetic young Bangladeshi male voice',
   },
-  folk: {
-    edgeVoice: 'bn-BD-PradeepNeural',
-    geminiVoice: 'Charon',
-    geminiStyle: 'Deadpan or dramatic witty Bangladeshi male voice',
-  },
-  boss: {
-    edgeVoice: 'bn-BD-PradeepNeural',
-    geminiVoice: 'Fenrir',
-    geminiStyle: 'Deep authoritative bossy Bangladeshi voice',
-  },
   cow: {
     edgeVoice: 'bn-BD-PradeepNeural',
     geminiVoice: 'Fenrir',
-    geminiStyle: 'Deep roaring animal cow voice',
+    geminiStyle: 'Deep roaring comedic cartoon cow voice',
   },
-  tiger: {
-    edgeVoice: 'bn-BD-PradeepNeural',
-    geminiVoice: 'Fenrir',
-    geminiStyle: 'Deep fierce roaring tiger voice',
-  },
-  chacha: {
-    edgeVoice: 'bn-BD-PradeepNeural',
-    geminiVoice: 'Charon',
-    geminiStyle: 'Warm elderly Bangladeshi tea-stall uncle voice',
-  },
-  friend: {
+  goat: {
     edgeVoice: 'bn-BD-NabanitaNeural',
-    geminiVoice: 'Kore',
-    geminiStyle: 'Lively expressive Bangladeshi friend voice',
+    geminiVoice: 'Puck',
+    geminiStyle: 'High-pitched funny bleating cartoon goat voice',
   },
 };
 
-function resolveVoicePersonaKey(characterId: string, characterName = ''): string {
-  const key = `${characterId || ''} ${characterName || ''}`.toLowerCase().trim();
-  if (/(রাফু|রফু|rafu|rofu)/.test(key)) return 'rafu';
-  if (/(গরু|গুরু|গাভী|cow|bull)/.test(key)) return 'cow';
-  if (/(বাঘ|tiger|lion)/.test(key)) return 'tiger';
-  if (/(বস|boss)/.test(key)) return 'boss';
-  if (/(চাচা|chacha)/.test(key)) return 'chacha';
-  if (/(ফোক|folk)/.test(key)) return 'folk';
-  if (key in CHARACTER_VOICE_MAP) return key;
-  let hash = 0;
-  for (let i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
-  const keys = ['rafu', 'folk', 'chacha', 'friend', 'boss'];
-  return keys[hash % keys.length];
+function resolveVoicePersonaKey(characterId: string, characterName = ''): CanonicalActorId {
+  return resolveCanonicalCharacterId(`${characterId || ''} ${characterName || ''}`, 'farhan');
 }
 
 function stripEmojisForTts(text: string): string {
@@ -3140,31 +3576,27 @@ async function applyVoiceFxWithFfmpeg(
   const personaKey = resolveVoicePersonaKey(characterId, characterName);
 
   if (voiceEffect === 'panicked') {
-    pitch = personaKey === 'cow' || personaKey === 'tiger' || personaKey === 'boss' ? 0.92 : 1.07;
+    pitch = personaKey === 'cow' ? 0.92 : personaKey === 'goat' ? 1.24 : 1.07;
     tempo = 1.12;
     extraFilters =
       ',treble=g=3:f=3000,acompressor=threshold=-20dB:ratio=4.2:attack=4:release=55,volume=2.25,alimiter=limit=0.95';
-  } else if (voiceEffect === 'dramatic_boss' || personaKey === 'cow' || personaKey === 'tiger') {
-    pitch = personaKey === 'cow' || personaKey === 'tiger' ? 0.75 : 0.79;
+  } else if (voiceEffect === 'cartoon_high') {
+    pitch = personaKey === 'goat' ? 1.24 : 1.18;
+    tempo = personaKey === 'goat' ? 1.04 : 1.09;
+    extraFilters =
+      ',treble=g=2.5:f=2800,acompressor=threshold=-19dB:ratio=4:attack=5:release=60,volume=2.15,alimiter=limit=0.95';
+  } else if (voiceEffect === 'dramatic_boss' || personaKey === 'cow') {
+    pitch = personaKey === 'cow' ? 0.75 : 0.79;
     tempo = 0.92;
     extraFilters =
       ',bass=g=8:f=105,aecho=0.75:0.7:42:0.3,acompressor=threshold=-18dB:ratio=5:attack=4:release=75,volume=2.45,alimiter=limit=0.95';
-  } else if (voiceEffect === 'cartoon_high') {
-    pitch = 1.18;
-    tempo = 1.09;
-    extraFilters =
-      ',treble=g=2.5:f=2800,acompressor=threshold=-19dB:ratio=4:attack=5:release=60,volume=2.15,alimiter=limit=0.95';
   } else {
-    const defaults: Record<string, { p: number; t: number }> = {
-      rafu: { p: 1.05, t: 1.05 },
-      folk: { p: 0.96, t: 1.02 },
-      boss: { p: 0.84, t: 0.96 },
+    const defaults: Record<CanonicalActorId, { p: number; t: number }> = {
+      farhan: { p: 1.05, t: 1.05 },
       cow: { p: 0.76, t: 0.94 },
-      tiger: { p: 0.74, t: 0.95 },
-      chacha: { p: 0.88, t: 0.95 },
-      friend: { p: 1.08, t: 1.06 },
+      goat: { p: 1.22, t: 1.04 },
     };
-    const d = defaults[personaKey] || { p: 1.0, t: 1.0 };
+    const d = defaults[personaKey] || { p: 1.05, t: 1.05 };
     pitch = d.p;
     tempo = d.t;
     extraFilters =
@@ -3248,7 +3680,7 @@ async function synthesizeWithEdgeTts(
   characterName = ''
 ): Promise<{ buffer: Buffer; mime: string; durationSec: number }> {
   const persona =
-    CHARACTER_VOICE_MAP[resolveVoicePersonaKey(characterId, characterName)] || CHARACTER_VOICE_MAP.rafu;
+    CHARACTER_VOICE_MAP[resolveVoicePersonaKey(characterId, characterName)] || CHARACTER_VOICE_MAP.farhan;
   const tts = new MsEdgeTTS();
   await tts.setMetadata(persona.edgeVoice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
   const { audioStream } = tts.toStream(text);
@@ -3289,7 +3721,7 @@ async function synthesizeWithGeminiTts(
   characterName = ''
 ): Promise<{ buffer: Buffer; mime: string; durationSec: number }> {
   const persona =
-    CHARACTER_VOICE_MAP[resolveVoicePersonaKey(characterId, characterName)] || CHARACTER_VOICE_MAP.rafu;
+    CHARACTER_VOICE_MAP[resolveVoicePersonaKey(characterId, characterName)] || CHARACTER_VOICE_MAP.farhan;
   const styleHint =
     voiceEffect === 'dramatic_boss'
       ? 'Loud, roaring, furious dramatic movie villain shouting in Bangladeshi Bengali with heavy intensity'
@@ -3856,8 +4288,17 @@ async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
   if (process.env.NODE_ENV === 'production') {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else {
