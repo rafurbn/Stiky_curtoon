@@ -873,18 +873,20 @@ function drawImageFittedToFrame(
   img: HTMLImageElement,
   w: number,
   h: number,
-  groundY: number
+  groundY: number,
+  panProgress = 0.5
 ) {
   const iw = img.naturalWidth;
   const ih = img.naturalHeight;
   if (iw <= 0 || ih <= 0) return;
 
-  // Builtin SVGs are authored with horizon at 72% height; preserve aspect ratio and horizon alignment in 9:16 & 1:1
+  // Builtin backgrounds are authored with horizon at 72% height; preserve aspect ratio and horizon alignment in 9:16 & 1:1
   if (Math.abs(iw / ih - w / h) < 0.08) {
     ctx.drawImage(img, 0, 0, w, h);
     return;
   }
 
+  const clampedPan = Math.max(0, Math.min(1, panProgress));
   const srcHorizon = Math.round(ih * 0.72);
   if (iw / ih < w / h) {
     const scaleX = w / iw;
@@ -900,7 +902,8 @@ function drawImageFittedToFrame(
     }
   } else {
     const srcW = Math.min(iw, Math.round(ih * (w / h)));
-    const srcX = Math.max(0, Math.round((iw - srcW) / 2));
+    const maxSrcX = Math.max(0, iw - srcW);
+    const srcX = Math.max(0, Math.min(maxSrcX, Math.round(maxSrcX * clampedPan)));
     ctx.drawImage(img, srcX, 0, srcW, srcHorizon, 0, 0, w, groundY);
     ctx.drawImage(img, srcX, srcHorizon, srcW, ih - srcHorizon, 0, groundY, w, h - groundY);
     return;
@@ -922,39 +925,34 @@ function drawHybridBackgroundImage(
   const ih = img.naturalHeight;
   if (iw <= 0 || ih <= 0) return;
 
-  if (Math.abs(parallaxOffsetPx) < 0.5) {
-    drawImageFittedToFrame(ctx, img, w, h, groundY);
+  const imgRatio = iw / ih;
+  const frameRatio = w / h;
+
+  // Wide landscape backgrounds (e.g. feild.png 1408x768, village.png 1376x768) have plenty of offscreen width:
+  // pan smoothly across the actual artwork without mirror-flipping or slicing trees horizontally!
+  if (imgRatio > frameRatio + 0.08) {
+    if (Math.abs(parallaxOffsetPx) < 0.5) {
+      drawImageFittedToFrame(ctx, img, w, h, groundY, 0.5);
+      return;
+    }
+    const maxPanWidth = Math.max(w * 0.42, 1);
+    const panProgress = Math.max(0.02, Math.min(0.98, 0.5 - parallaxOffsetPx / maxPanWidth));
+    drawImageFittedToFrame(ctx, img, w, h, groundY, panProgress);
     return;
   }
 
-  // Keep upper sky & single sun stationary so mirror-tiling NEVER duplicates the sun!
-  drawImageFittedToFrame(ctx, img, w, h, groundY);
-
-  const skyCutoffY = Math.round(groundY * 0.36);
-  const period = w * 2;
-  let shift = parallaxOffsetPx % period;
-  if (shift < 0) shift += period;
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(0, skyCutoffY, w, h - skyCutoffY);
-  ctx.clip();
-
-  for (let tileIdx = -2; tileIdx <= 2; tileIdx++) {
-    const tileX = tileIdx * w + shift;
-    if (tileX + w < -2 || tileX > w + 2) continue;
-    const isMirrored = Math.abs(tileIdx) % 2 === 1;
-    ctx.save();
-    if (isMirrored) {
-      ctx.translate(tileX + w, 0);
-      ctx.scale(-1, 1);
-      drawImageFittedToFrame(ctx, img, w, h, groundY);
-    } else {
-      ctx.translate(tileX, 0);
-      drawImageFittedToFrame(ctx, img, w, h, groundY);
-    }
-    ctx.restore();
+  if (Math.abs(parallaxOffsetPx) < 0.5) {
+    drawImageFittedToFrame(ctx, img, w, h, groundY, 0.5);
+    return;
   }
+
+  // Fallback for narrow/square backgrounds: subtle camera pan with slight overscan (zero sky seam tear)
+  const clampedShift = Math.max(-w * 0.05, Math.min(w * 0.05, parallaxOffsetPx * 0.35));
+  ctx.save();
+  ctx.translate(w / 2 + clampedShift, h / 2);
+  ctx.scale(1.1, 1.1);
+  ctx.translate(-w / 2, -h / 2);
+  drawImageFittedToFrame(ctx, img, w, h, groundY, 0.5);
   ctx.restore();
 }
 
@@ -963,13 +961,14 @@ function computeSceneParallaxOffsetPx(
   localT: number,
   w: number
 ): number {
-  if (typeof scene.parallax === 'number' && Math.abs(scene.parallax) > 0.02) {
-    // Background scrolls opposite to apparent travel direction
-    return -scene.parallax * localT * (w * 0.14);
-  }
-  // Auto-detect strong horizontal running/chasing motion across scene
-  let totalTravel = 0;
+  const dur = Math.max(0.5, scene.durationSec || 3.5);
+  const tNorm = Math.max(0, Math.min(1, localT / dur));
+  // Smooth ease-in-out curve centered around midpoint so background pans gracefully
+  const easedT = tNorm * tNorm * (3 - 2 * tNorm);
+  const centeredProgress = easedT - 0.5;
+
   let maxTravel = 0;
+  let totalTravel = 0;
   for (const ch of scene.characters) {
     const kfs = Array.isArray(ch.keyframes) ? ch.keyframes : [];
     if (kfs.length >= 2) {
@@ -980,9 +979,16 @@ function computeSceneParallaxOffsetPx(
       totalTravel += dx;
     }
   }
-  if (Math.abs(maxTravel) >= 0.25) {
+
+  if (typeof scene.parallax === 'number' && Math.abs(scene.parallax) > 0.02) {
+    // Only pan when scene actually has motion/parallax intent
+    const clampedParallax = Math.max(-1, Math.min(1, scene.parallax));
+    return -clampedParallax * centeredProgress * (w * 0.34);
+  }
+
+  if (Math.abs(maxTravel) >= 0.28) {
     const dir = Math.sign(totalTravel || maxTravel);
-    return -dir * localT * (w * 0.11);
+    return -dir * centeredProgress * (w * 0.28);
   }
   return 0;
 }

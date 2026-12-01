@@ -90,7 +90,7 @@ export const BUILTIN_HYBRID_ASSETS: HybridAssetItem[] = [
     cols: 4,
     rows: 2,
     frameCount: 8,
-    fps: 7,
+    fps: 4,
   },
   {
     id: 'cow_walk',
@@ -129,7 +129,7 @@ export const BUILTIN_HYBRID_ASSETS: HybridAssetItem[] = [
     cols: 4,
     rows: 2,
     frameCount: 8,
-    fps: 8,
+    fps: 7,
   },
   {
     id: 'cow_run',
@@ -169,7 +169,7 @@ export const BUILTIN_HYBRID_ASSETS: HybridAssetItem[] = [
     cols: 4,
     rows: 2,
     frameCount: 8,
-    fps: 7,
+    fps: 4,
   },
   {
     id: 'goat_walk',
@@ -249,60 +249,67 @@ export const BUILTIN_HYBRID_ASSETS: HybridAssetItem[] = [
     frameCount: 8,
     fps: 6,
   },
-  // === FARHAN (ফারহান) 8-Frame PNG Sprite Sheets ===
+  // === FARHAN (ফারহান) 8-Frame (8x1) PNG Sprite Sheets ===
   {
     id: 'farhan_walk',
-    name: 'ফারহান হাঁটছে ও কথা বলছে (৮-ফ্রেম PNG)',
+    name: 'ফারহান হাঁটছে ও কথা বলছে (৮-ফ্রেম 8×1 PNG)',
     keywords: ['ফারহান', 'ফারহান ভাই', 'ছেলে', 'হাঁটা', 'কথা', 'গান', 'farhan', 'farhan walk', 'walk', 'talk', 'boy'],
     category: 'sprite_actor',
     format: 'png_spritesheet',
     source: 'builtin',
     url: '/assets/actors/farhan_walk.png',
-    cols: 4,
-    rows: 2,
+    cols: 8,
+    rows: 1,
     frameCount: 8,
     fps: 8,
   },
   {
     id: 'farhan_run',
-    name: 'ফারহান দৌড়াচ্ছে / পালাচ্ছে (৮-ফ্রেম PNG)',
+    name: 'ফারহান দৌড়াচ্ছে / পালাচ্ছে (৮-ফ্রেম 8×1 PNG)',
     keywords: ['ফারহান দৌড়', 'ফারহান পালাচ্ছে', 'পালা', 'দৌড়ে', 'ভাগ', 'ফারহান', 'farhan', 'farhan run', 'run', 'flee', 'escape'],
     category: 'sprite_actor',
     format: 'png_spritesheet',
     source: 'builtin',
     url: '/assets/actors/farhan_run.png',
-    cols: 4,
-    rows: 2,
+    cols: 8,
+    rows: 1,
     frameCount: 8,
     fps: 10,
   },
   {
     id: 'farhan_jump',
-    name: 'ফারহান লাফ দিচ্ছে / পড়ে যাচ্ছে (৮-ফ্রেম PNG)',
+    name: 'ফারহান লাফ দিচ্ছে / পড়ে যাচ্ছে (৮-ফ্রেম 8×1 PNG)',
     keywords: ['ফারহান লাফ', 'পড়ে', 'লাফ', 'ফারহান', 'farhan', 'farhan jump', 'jump', 'fall', 'trip'],
     category: 'sprite_actor',
     format: 'png_spritesheet',
     source: 'builtin',
     url: '/assets/actors/farhan_jump.png',
-    cols: 4,
-    rows: 2,
+    cols: 8,
+    rows: 1,
     frameCount: 8,
     fps: 9,
   },
   {
     id: 'farhan_scared_surprised',
-    name: 'ফারহান ভয় / অবাক হয়েছে (৮-ফ্রেম PNG)',
+    name: 'ফারহান ভয় / অবাক হয়েছে (৮-ফ্রেম 8×1 PNG)',
     keywords: ['ভয়', 'চমকে', 'অবাক', 'আতঙ্ক', 'কান্না', 'ফারহান ভয়', 'ফারহান', 'farhan', 'farhan scared', 'scared', 'surprised', 'shocked'],
     category: 'sprite_actor',
     format: 'png_spritesheet',
     source: 'builtin',
     url: '/assets/actors/farhan_scared_surprised.png',
-    cols: 4,
-    rows: 2,
+    cols: 8,
+    rows: 1,
     frameCount: 8,
     fps: 8,
   },
 ];
+
+export interface SpriteFrameRect {
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
+}
 
 export interface SpriteSheetMetrics {
   cols: number;
@@ -310,6 +317,9 @@ export interface SpriteSheetMetrics {
   cellBottomRatios: number[];
   maxBottomRatio: number;
   minBottomRatio: number;
+  rowMaxBottomRatios?: number[];
+  rowSpans?: number[];
+  frameRects?: SpriteFrameRect[];
 }
 
 let cachedCatalog: HybridAssetItem[] = [...BUILTIN_HYBRID_ASSETS];
@@ -561,6 +571,43 @@ function isNearWhitePixel(data: Uint8ClampedArray, idx4: number, minLum = 212): 
   return minC >= minLum && maxC - minC <= 26;
 }
 
+function findBestHorizontalCuts(
+  data: Uint8ClampedArray,
+  w: number,
+  h: number,
+  cols: number
+): number[] {
+  const safeCols = Math.max(1, cols);
+  const cellW = w / safeCols;
+  const colAlpha = new Int32Array(w);
+  for (let x = 0; x < w; x++) {
+    let sum = 0;
+    for (let y = 0; y < h; y++) {
+      const a = data[(y * w + x) * 4 + 3];
+      if (a >= 40) sum += a;
+    }
+    colAlpha[x] = sum;
+  }
+  const cuts = [0];
+  for (let k = 1; k < safeCols; k++) {
+    const nominal = Math.round(k * cellW);
+    const minCut = Math.max(cuts[cuts.length - 1] + 50, nominal - Math.round(cellW * 0.45));
+    const maxCut = Math.min(w - (safeCols - k) * 50, nominal + Math.round(cellW * 0.45));
+    let bestX = nominal;
+    let bestScore = Infinity;
+    for (let x = minCut; x <= maxCut; x++) {
+      const score = colAlpha[x] + Math.abs(x - nominal) * 0.05;
+      if (score < bestScore) {
+        bestScore = score;
+        bestX = x;
+      }
+    }
+    cuts.push(bestX);
+  }
+  cuts.push(w);
+  return cuts;
+}
+
 function measureCellBottomMetrics(
   data: Uint8ClampedArray,
   w: number,
@@ -571,16 +618,27 @@ function measureCellBottomMetrics(
   const safeCols = Math.max(1, cols);
   const safeRows = Math.max(1, rows);
   const cellBottomRatios: number[] = [];
+  const frameRects: SpriteFrameRect[] | undefined =
+    safeRows === 1 && safeCols >= 4 ? [] : undefined;
+  const cuts = frameRects ? findBestHorizontalCuts(data, w, h, safeCols) : null;
+
   let maxBottomRatio = 0;
   let minBottomRatio = 1;
+  const rowMaxBottomRatios: number[] = [];
+  const rowSpans: number[] = [];
 
   for (let r = 0; r < safeRows; r++) {
     const y0 = Math.floor((r * h) / safeRows);
     const y1 = Math.floor(((r + 1) * h) / safeRows);
     const cellH = Math.max(1, y1 - y0);
+    let rowMax = 0;
+    let rowMin = 1;
     for (let c = 0; c < safeCols; c++) {
-      const x0 = Math.floor((c * w) / safeCols);
-      const x1 = Math.floor(((c + 1) * w) / safeCols);
+      const x0 = cuts ? cuts[c] : Math.floor((c * w) / safeCols);
+      const x1 = cuts ? cuts[c + 1] : Math.floor(((c + 1) * w) / safeCols);
+      if (frameRects) {
+        frameRects.push({ sx: x0, sy: y0, sw: Math.max(1, x1 - x0), sh: cellH });
+      }
 
       let bottomY = -1;
       for (let py = y1 - 2; py >= y0 + 2; py--) {
@@ -602,7 +660,11 @@ function measureCellBottomMetrics(
       cellBottomRatios.push(ratio);
       if (ratio > maxBottomRatio) maxBottomRatio = ratio;
       if (ratio < minBottomRatio) minBottomRatio = ratio;
+      if (ratio > rowMax) rowMax = ratio;
+      if (ratio < rowMin) rowMin = ratio;
     }
+    rowMaxBottomRatios.push(rowMax || 0.94);
+    rowSpans.push(rowMax > rowMin ? rowMax - rowMin : 0);
   }
 
   return {
@@ -611,13 +673,17 @@ function measureCellBottomMetrics(
     cellBottomRatios,
     maxBottomRatio: maxBottomRatio || 0.94,
     minBottomRatio: minBottomRatio <= 1 ? minBottomRatio : 0.94,
+    rowMaxBottomRatios,
+    rowSpans,
+    frameRects,
   };
 }
 
 function cleanOpaqueSpriteSheetWhiteBg(
   img: HTMLImageElement,
   cols: number,
-  rows: number
+  rows: number,
+  cleanLowerEnclosedPockets = false
 ): Promise<HTMLImageElement> {
   const w = img.naturalWidth;
   const h = img.naturalHeight;
@@ -636,7 +702,7 @@ function cleanOpaqueSpriteSheetWhiteBg(
     const imgData = ctx.getImageData(0, 0, w, h);
     const data = imgData.data;
 
-    // Quick corner check: only strip if corners are opaque near-white (e.g. PNG-traced SVGs)
+    // Quick corner check: only strip outer background if corners are opaque near-white (e.g. PNG-traced SVGs)
     const sampleCoords = [
       [0, 0],
       [w - 1, 0],
@@ -650,7 +716,7 @@ function cleanOpaqueSpriteSheetWhiteBg(
         opaqueWhiteCorners++;
       }
     }
-    if (opaqueWhiteCorners === 0) {
+    if (opaqueWhiteCorners === 0 && !cleanLowerEnclosedPockets) {
       spriteMetricsByImg.set(img, measureCellBottomMetrics(data, w, h, cols, rows));
       return Promise.resolve(img);
     }
@@ -658,74 +724,153 @@ function cleanOpaqueSpriteSheetWhiteBg(
     const safeCols = Math.max(1, cols);
     const safeRows = Math.max(1, rows);
     const visited = new Uint8Array(w * h);
-    const maxCellW = Math.ceil(w / safeCols) + 2;
-    const maxCellH = Math.ceil(h / safeRows) + 2;
-    const queue = new Int32Array(maxCellW * maxCellH);
+    let clearedAnyPixel = false;
 
-    for (let r = 0; r < safeRows; r++) {
-      const y0 = Math.floor((r * h) / safeRows);
-      const y1 = Math.floor(((r + 1) * h) / safeRows);
-      for (let c = 0; c < safeCols; c++) {
-        const x0 = Math.floor((c * w) / safeCols);
-        const x1 = Math.floor(((c + 1) * w) / safeCols);
+    if (opaqueWhiteCorners > 0) {
+      const maxCellW = Math.ceil(w / safeCols) + 2;
+      const maxCellH = Math.ceil(h / safeRows) + 2;
+      const queue = new Int32Array(maxCellW * maxCellH);
 
-        let head = 0;
-        let tail = 0;
+      for (let r = 0; r < safeRows; r++) {
+        const y0 = Math.floor((r * h) / safeRows);
+        const y1 = Math.floor(((r + 1) * h) / safeRows);
+        for (let c = 0; c < safeCols; c++) {
+          const x0 = Math.floor((c * w) / safeCols);
+          const x1 = Math.floor(((c + 1) * w) / safeCols);
 
-        const trySeed = (px: number, py: number) => {
-          const p = py * w + px;
-          if (visited[p]) return;
-          if (isNearWhitePixel(data, p * 4, 212)) {
-            visited[p] = 1;
-            queue[tail++] = p;
-          }
-        };
+          let head = 0;
+          let tail = 0;
 
-        for (let px = x0; px < x1; px++) {
-          trySeed(px, y0);
-          trySeed(px, y1 - 1);
-        }
-        for (let py = y0; py < y1; py++) {
-          trySeed(x0, py);
-          trySeed(x1 - 1, py);
-        }
-
-        while (head < tail) {
-          const p = queue[head++];
-          data[p * 4 + 3] = 0;
-          const px = p % w;
-          const py = (p / w) | 0;
-
-          if (px > x0) {
-            const np = p - 1;
-            if (!visited[np] && isNearWhitePixel(data, np * 4, 212)) {
-              visited[np] = 1;
-              queue[tail++] = np;
+          const trySeed = (px: number, py: number) => {
+            const p = py * w + px;
+            if (visited[p]) return;
+            if (isNearWhitePixel(data, p * 4, 212)) {
+              visited[p] = 1;
+              queue[tail++] = p;
             }
+          };
+
+          for (let px = x0; px < x1; px++) {
+            trySeed(px, y0);
+            trySeed(px, y1 - 1);
           }
-          if (px + 1 < x1) {
-            const np = p + 1;
-            if (!visited[np] && isNearWhitePixel(data, np * 4, 212)) {
-              visited[np] = 1;
-              queue[tail++] = np;
+          for (let py = y0; py < y1; py++) {
+            trySeed(x0, py);
+            trySeed(x1 - 1, py);
+          }
+
+          while (head < tail) {
+            const p = queue[head++];
+            data[p * 4 + 3] = 0;
+            clearedAnyPixel = true;
+            const px = p % w;
+            const py = (p / w) | 0;
+
+            if (px > x0) {
+              const np = p - 1;
+              if (!visited[np] && isNearWhitePixel(data, np * 4, 212)) {
+                visited[np] = 1;
+                queue[tail++] = np;
+              }
             }
-          }
-          if (py > y0) {
-            const np = p - w;
-            if (!visited[np] && isNearWhitePixel(data, np * 4, 212)) {
-              visited[np] = 1;
-              queue[tail++] = np;
+            if (px + 1 < x1) {
+              const np = p + 1;
+              if (!visited[np] && isNearWhitePixel(data, np * 4, 212)) {
+                visited[np] = 1;
+                queue[tail++] = np;
+              }
             }
-          }
-          if (py + 1 < y1) {
-            const np = p + w;
-            if (!visited[np] && isNearWhitePixel(data, np * 4, 212)) {
-              visited[np] = 1;
-              queue[tail++] = np;
+            if (py > y0) {
+              const np = p - w;
+              if (!visited[np] && isNearWhitePixel(data, np * 4, 212)) {
+                visited[np] = 1;
+                queue[tail++] = np;
+              }
+            }
+            if (py + 1 < y1) {
+              const np = p + w;
+              if (!visited[np] && isNearWhitePixel(data, np * 4, 212)) {
+                visited[np] = 1;
+                queue[tail++] = np;
+              }
             }
           }
         }
       }
+    }
+
+    // Farhan wears green shirt / red pants / dark shoes and has no valid white fills in lower body:
+    // remove any enclosed opaque white background pockets trapped between trouser legs/shoes.
+    if (cleanLowerEnclosedPockets) {
+      const yStart = Math.floor(h * 0.56);
+      const pocketChecked = new Uint8Array(w * h);
+      const isPocketWhite = (pixelIndex: number) => {
+        const idx4 = pixelIndex * 4;
+        if (data[idx4 + 3] < 200) return false;
+        const r = data[idx4];
+        const g = data[idx4 + 1];
+        const b = data[idx4 + 2];
+        const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+        const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+        return minC >= 202 && maxC - minC <= 32;
+      };
+
+      for (let py = yStart; py < h; py++) {
+        for (let px = 0; px < w; px++) {
+          const seed = py * w + px;
+          if (visited[seed] || pocketChecked[seed] || !isPocketWhite(seed)) continue;
+          const comp: number[] = [seed];
+          pocketChecked[seed] = 1;
+          let head = 0;
+          while (head < comp.length) {
+            const p = comp[head++];
+            const cx = p % w;
+            const cy = (p / w) | 0;
+            if (cx > 0) {
+              const np = p - 1;
+              if (!visited[np] && !pocketChecked[np] && isPocketWhite(np)) {
+                pocketChecked[np] = 1;
+                comp.push(np);
+              }
+            }
+            if (cx + 1 < w) {
+              const np = p + 1;
+              if (!visited[np] && !pocketChecked[np] && isPocketWhite(np)) {
+                pocketChecked[np] = 1;
+                comp.push(np);
+              }
+            }
+            if (cy > yStart) {
+              const np = p - w;
+              if (!visited[np] && !pocketChecked[np] && isPocketWhite(np)) {
+                pocketChecked[np] = 1;
+                comp.push(np);
+              }
+            }
+            if (cy + 1 < h) {
+              const np = p + w;
+              if (!visited[np] && !pocketChecked[np] && isPocketWhite(np)) {
+                pocketChecked[np] = 1;
+                comp.push(np);
+              }
+            }
+          }
+
+          if (comp.length >= 80) {
+            for (let i = 0; i < comp.length; i++) {
+              const p = comp[i];
+              data[p * 4 + 3] = 0;
+              visited[p] = 1;
+            }
+            clearedAnyPixel = true;
+          }
+        }
+      }
+    }
+
+    if (!clearedAnyPixel) {
+      spriteMetricsByImg.set(img, measureCellBottomMetrics(data, w, h, safeCols, safeRows));
+      return Promise.resolve(img);
     }
 
     // Softly feather 1px anti-aliased bright-gray edge touching cleared background
@@ -786,8 +931,13 @@ export function loadImageFromUrl(
   const inflight = pendingLoads.get(url);
   if (inflight) return inflight;
 
-  const catalogMatch =
-    metaHint || cachedCatalog.find((a) => a.url === url || `/api/assets/file/${a.id}` === url);
+  const catalogEntry = cachedCatalog.find(
+    (a) => a.url === url || `/api/assets/file/${a.id}` === url
+  );
+  const catalogMatch = metaHint || catalogEntry;
+  const isFarhanAsset =
+    url.toLowerCase().includes('farhan') ||
+    Boolean(catalogEntry?.id?.toLowerCase().startsWith('farhan'));
 
   const finalizeLoaded = async (loaded: HTMLImageElement): Promise<HTMLImageElement> => {
     const ratio = loaded.naturalHeight > 0 ? loaded.naturalWidth / loaded.naturalHeight : 0;
@@ -796,11 +946,15 @@ export function loadImageFromUrl(
       loaded.naturalHeight >= 550 &&
       ratio >= 1.55 &&
       ratio <= 2.15;
-    const isSprite = catalogMatch?.category === 'sprite_actor' || isLikely4x2;
+    const isLikely8x1 =
+      loaded.naturalWidth >= 1400 &&
+      loaded.naturalHeight >= 300 &&
+      ratio >= 3.0;
+    const isSprite = catalogMatch?.category === 'sprite_actor' || isLikely4x2 || isLikely8x1;
     if (isSprite && catalogMatch?.category !== 'background') {
-      const cols = Math.max(1, catalogMatch?.cols || 4);
+      const cols = Math.max(1, catalogMatch?.cols || (isLikely8x1 ? 8 : 4));
       const rows = Math.max(1, catalogMatch?.rows || (isLikely4x2 ? 2 : 1));
-      return cleanOpaqueSpriteSheetWhiteBg(loaded, cols, rows);
+      return cleanOpaqueSpriteSheetWhiteBg(loaded, cols, rows, isFarhanAsset);
     }
     return loaded;
   };
@@ -966,14 +1120,14 @@ export function selectActionAwareSpriteId(
     if (
       spIdLow === 'cow_run' ||
       spIdLow === 'cow_attacking' ||
-      /(run|flee|chase|charge|attack|dour|দৌড়|তাড়া|দৌড়ানি)/.test(actionLow) ||
+      /(run|flee|chase|attack|dour|দৌড়|তাড়া|দৌড়ানি)/.test(actionLow) ||
       /(তাড়া|দৌড়ানি|দৌড়|তেড়ে|আক্রমণ|ধাক্কা|\brun(?:ning)?\b|\bchas(?:e|ing)\b)/.test(normalizedCtx)
     ) {
       return 'cow_run';
     }
     if (
       spIdLow === 'cow_angry' ||
-      /(angry|mad|butt|গুতো|গুঁতো|রাগ|রেগে)/.test(normalizedCtx) ||
+      /(angry|mad|butt|charge|গুতো|গুঁতো|রাগ|রেগে)/.test(normalizedCtx) ||
       expLow === 'angry'
     ) {
       return 'cow_angry';

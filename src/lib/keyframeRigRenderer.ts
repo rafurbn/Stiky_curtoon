@@ -185,7 +185,7 @@ export function interpolateCharacterKeyframes(
 
   const rawDx = Math.abs((b.x ?? defaultX) - (a.x ?? defaultX));
   const rawDy = Math.abs((b.y ?? 0) - (a.y ?? 0));
-  const isMoving = rawDx > 0.015 || rawDy > 0.02;
+  const isMoving = rawDx > 0.02 || rawDy > 0.025;
 
   return {
     x: lerp(a.x ?? defaultX, b.x ?? defaultX, alpha),
@@ -380,12 +380,20 @@ export function drawSpriteSheetActor(
   const rows = Math.max(1, asset?.rows || 1);
   const frameCount = Math.max(1, asset?.frameCount || cols * rows);
   const fps = Math.max(2, asset?.fps || 7);
-  const isMultiFrameSheet = frameCount > 4 || rows > 1;
+  const isFullPngLoopSheet = asset?.format === 'png_spritesheet' && frameCount >= 4;
+  const isMultiFrameSheet = frameCount > 4 || rows > 1 || isFullPngLoopSheet;
 
+  const spriteIdLow = (asset?.id || char.spriteAssetId || '').toLowerCase();
   const actionStr = String(char.action || '').toLowerCase();
+  const isWalkSheet = spriteIdLow.endsWith('_walk');
+  const isEatingSheet =
+    spriteIdLow.includes('eating') || actionStr.includes('eat') || actionStr.includes('graz');
+  const isTalkingSheet = spriteIdLow.includes('talking') || spriteIdLow.includes('mooing');
+  const isAngrySheet = spriteIdLow.includes('angry');
+  const isSitSheet = spriteIdLow.includes('sit_lie_down');
+
   const isChargeOrAttack =
     actionStr.includes('charge') ||
-    actionStr.includes('butt') ||
     actionStr.includes('attack') ||
     actionStr.includes('pounce') ||
     actionStr.includes('shocked_jump') ||
@@ -412,16 +420,43 @@ export function drawSpriteSheetActor(
     actionStr.includes('কথা') ||
     actionStr.includes('ডাক');
 
-  // Pick sprite frame smoothly across ALL available frames (including row 1 & row 2 in 4x2 8-frame sheets)
+  // Pick expressive, grounded frames tailored to each 8-frame PNG sheet & state
   let frameIdx = 0;
   if (isMultiFrameSheet) {
-    const activeFps =
-      isRunOrFlee || isChargeOrAttack
-        ? Math.max(9, fps + 2)
-        : actuallyMoving
-          ? Math.max(7, fps)
-          : Math.max(6, Math.min(8, fps));
-    frameIdx = Math.floor(globalT * activeFps) % frameCount;
+    if (isEatingSheet) {
+      // Calm, relaxed grass grazing cycle (~3.8 FPS) instead of frantic head bobbing
+      const grazeFps = Math.min(4.2, Math.max(3.4, fps));
+      frameIdx = Math.floor(globalT * grazeFps) % frameCount;
+    } else if (isSitSheet) {
+      frameIdx = Math.floor(globalT * 3.5) % frameCount;
+    } else if (isAngrySheet) {
+      if (actuallyMoving && frameCount >= 8) {
+        const lungeCycle = [3, 5, 6, 7];
+        frameIdx = lungeCycle[Math.floor(globalT * 8.5) % lungeCycle.length];
+      } else if (spriteIdLow.startsWith('cow_angry') && frameCount >= 8) {
+        // Stationary cow anger: glare -> horn steam -> paw dust -> double nose snort -> paw -> lower horns
+        const cowAngryCycle = [0, 1, 2, 4, 2, 3];
+        frameIdx = cowAngryCycle[Math.floor(globalT * 6) % cowAngryCycle.length];
+      } else if (frameCount >= 6) {
+        frameIdx = Math.floor(globalT * 6) % 6;
+      } else {
+        frameIdx = Math.floor(globalT * 6) % frameCount;
+      }
+    } else if (isWalkSheet && !actuallyMoving) {
+      // Stationary conversation / idle: stand calmly planted instead of walking on a treadmill
+      frameIdx = spriteIdLow.startsWith('farhan_walk') && frameCount >= 3 ? 2 : 0;
+    } else if (isTalkingSheet && !actuallyMoving) {
+      // Talking sheet only animates mouth/head expressions while speaking; calm stance while listening
+      frameIdx = isSpeaking ? Math.floor(globalT * 5.2) % frameCount : 0;
+    } else {
+      const activeFps =
+        isRunOrFlee || isChargeOrAttack
+          ? Math.max(9.5, fps + 1.5)
+          : actuallyMoving
+            ? Math.max(7, fps)
+            : Math.max(5, Math.min(6.5, fps));
+      frameIdx = Math.floor(globalT * activeFps) % frameCount;
+    }
   } else if (isChargeOrAttack && frameCount >= 4) {
     const chargeCycle = [2, 3];
     frameIdx =
@@ -446,17 +481,32 @@ export function drawSpriteSheetActor(
     frameIdx = Math.floor(globalT * Math.min(2.8, fps)) % Math.min(2, frameCount);
   }
 
+  const metrics = getSpriteSheetMetrics(img);
+  const frameRect =
+    metrics?.frameRects && metrics.frameRects.length > 0
+      ? metrics.frameRects[frameIdx % metrics.frameRects.length]
+      : null;
+
   let drawW = 240 * totalScale;
   let drawH = 208 * totalScale;
   if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
-    const cellW = img.naturalWidth / cols;
-    const cellH = img.naturalHeight / rows;
+    const cellW = frameRect ? frameRect.sw : img.naturalWidth / cols;
+    const cellH = frameRect ? frameRect.sh : img.naturalHeight / rows;
     if (cellW > 0 && cellH > 0) {
       const aspect = cellW / cellH;
       const charKey = `${char.id || ''} ${char.name || ''} ${asset?.id || ''}`.toLowerCase();
       const isGoatActor = charKey.includes('goat') || charKey.includes('ছাগল');
       const isCowActor = charKey.includes('cow') || charKey.includes('গরু');
-      const baseTargetH = isGoatActor ? 195 : isCowActor ? 235 : aspect < 0.7 ? 265 : 240;
+      const isFarhanActor = charKey.includes('farhan') || charKey.includes('ফারহান');
+      const baseTargetH = isGoatActor
+        ? 195
+        : isCowActor
+          ? 235
+          : isFarhanActor
+            ? 228
+            : aspect < 0.7
+              ? 265
+              : 240;
       const targetH = baseTargetH * totalScale;
       const minW = aspect < 0.7 ? 78 * totalScale : 140 * totalScale;
       drawW = Math.min(360 * totalScale, Math.max(minW, targetH * aspect));
@@ -465,16 +515,28 @@ export function drawSpriteSheetActor(
   }
 
   const isFlyingBird = actionStr.includes('fly');
-  const metrics = getSpriteSheetMetrics(img);
+  const isJumpOrScaredSheet =
+    spriteIdLow.includes('jump') || spriteIdLow.includes('scared');
   let footBottomRatio = rows >= 2 ? 0.89 : 0.94;
   if (isFlyingBird) {
     footBottomRatio = 0.85;
   } else if (metrics && metrics.cellBottomRatios.length > 0) {
-    const span = metrics.maxBottomRatio - metrics.minBottomRatio;
-    footBottomRatio =
-      span <= 0.045
-        ? metrics.cellBottomRatios[frameIdx % metrics.cellBottomRatios.length]
+    const mCols = Math.max(1, metrics.cols || cols);
+    const mRows = Math.max(1, metrics.rows || rows);
+    const clampedIdx = frameIdx % metrics.cellBottomRatios.length;
+    const rowIdx = Math.min(mRows - 1, Math.floor(clampedIdx / mCols));
+    const rowSpan =
+      metrics.rowSpans && metrics.rowSpans[rowIdx] !== undefined
+        ? metrics.rowSpans[rowIdx]
+        : metrics.maxBottomRatio - metrics.minBottomRatio;
+    const rowMaxBottom =
+      metrics.rowMaxBottomRatios && metrics.rowMaxBottomRatios[rowIdx] !== undefined
+        ? metrics.rowMaxBottomRatios[rowIdx]
         : metrics.maxBottomRatio;
+    footBottomRatio =
+      rowSpan <= 0.045 && !isRunOrFlee && !isJumpOrScaredSheet
+        ? metrics.cellBottomRatios[clampedIdx]
+        : rowMaxBottom;
   }
 
   const footSeatPx = isFlyingBird ? 0 : 7 * totalScale;
@@ -494,26 +556,27 @@ export function drawSpriteSheetActor(
   );
   ctx.fill();
 
-  // Subtle walk bounce (keep smaller on 8-frame sheets where stride height is already animated in the frames)
-  const walkBounce = actuallyMoving
-    ? Math.abs(Math.sin(globalT * 10)) * (isMultiFrameSheet ? 2.5 : 6)
-    : 0;
+  // Only bounce single-frame / 4-frame legacy sheets; 8-frame PNG sheets already bake foot contact into frames
+  const walkBounce =
+    actuallyMoving && !isMultiFrameSheet && !isEatingSheet
+      ? Math.abs(Math.sin(globalT * 10)) * 5
+      : 0;
 
   ctx.translate(worldX, worldY + footSeatPx - drawH * (footBottomRatio - 0.5) - walkBounce);
   ctx.rotate((pose.rotationDeg * Math.PI) / 180);
   ctx.scale(dir, 1);
 
   if (img && img.complete && img.naturalWidth > 0) {
-    const cellW = img.naturalWidth / cols;
-    const cellH = img.naturalHeight / rows;
-    const col = frameIdx % cols;
-    const row = Math.floor(frameIdx / cols) % rows;
+    const sx = frameRect ? frameRect.sx : (frameIdx % cols) * (img.naturalWidth / cols);
+    const sy = frameRect ? frameRect.sy : (Math.floor(frameIdx / cols) % rows) * (img.naturalHeight / rows);
+    const sw = frameRect ? frameRect.sw : img.naturalWidth / cols;
+    const sh = frameRect ? frameRect.sh : img.naturalHeight / rows;
     ctx.drawImage(
       img,
-      col * cellW,
-      row * cellH,
-      cellW,
-      cellH,
+      sx,
+      sy,
+      sw,
+      sh,
       -drawW / 2,
       -drawH / 2,
       drawW,

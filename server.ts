@@ -396,7 +396,7 @@ const BUILTIN_ASSET_DEFS: HybridAssetMeta[] = [
     cols: 4,
     rows: 2,
     frameCount: 8,
-    fps: 7,
+    fps: 4,
   },
   {
     id: 'cow_walk',
@@ -435,7 +435,7 @@ const BUILTIN_ASSET_DEFS: HybridAssetMeta[] = [
     cols: 4,
     rows: 2,
     frameCount: 8,
-    fps: 8,
+    fps: 7,
   },
   {
     id: 'cow_run',
@@ -475,7 +475,7 @@ const BUILTIN_ASSET_DEFS: HybridAssetMeta[] = [
     cols: 4,
     rows: 2,
     frameCount: 8,
-    fps: 7,
+    fps: 4,
   },
   {
     id: 'goat_walk',
@@ -555,56 +555,56 @@ const BUILTIN_ASSET_DEFS: HybridAssetMeta[] = [
     frameCount: 8,
     fps: 6,
   },
-  // === FARHAN (ফারহান) 8-Frame PNG Sprite Sheets ===
+  // === FARHAN (ফারহান) 8-Frame (8x1) PNG Sprite Sheets ===
   {
     id: 'farhan_walk',
-    name: 'ফারহান হাঁটছে ও কথা বলছে (৮-ফ্রেম PNG)',
+    name: 'ফারহান হাঁটছে ও কথা বলছে (৮-ফ্রেম 8×1 PNG)',
     keywords: ['ফারহান', 'ফারহান ভাই', 'ছেলে', 'হাঁটা', 'কথা', 'গান', 'farhan', 'farhan walk', 'walk', 'talk', 'boy'],
     category: 'sprite_actor',
     format: 'png_spritesheet',
     source: 'builtin',
     url: '/assets/actors/farhan_walk.png',
-    cols: 4,
-    rows: 2,
+    cols: 8,
+    rows: 1,
     frameCount: 8,
     fps: 8,
   },
   {
     id: 'farhan_run',
-    name: 'ফারহান দৌড়াচ্ছে / পালাচ্ছে (৮-ফ্রেম PNG)',
+    name: 'ফারহান দৌড়াচ্ছে / পালাচ্ছে (৮-ফ্রেম 8×1 PNG)',
     keywords: ['ফারহান দৌড়', 'ফারহান পালাচ্ছে', 'পালা', 'দৌড়ে', 'ভাগ', 'ফারহান', 'farhan', 'farhan run', 'run', 'flee', 'escape'],
     category: 'sprite_actor',
     format: 'png_spritesheet',
     source: 'builtin',
     url: '/assets/actors/farhan_run.png',
-    cols: 4,
-    rows: 2,
+    cols: 8,
+    rows: 1,
     frameCount: 8,
     fps: 10,
   },
   {
     id: 'farhan_jump',
-    name: 'ফারহান লাফ দিচ্ছে / পড়ে যাচ্ছে (৮-ফ্রেম PNG)',
+    name: 'ফারহান লাফ দিচ্ছে / পড়ে যাচ্ছে (৮-ফ্রেম 8×1 PNG)',
     keywords: ['ফারহান লাফ', 'পড়ে', 'লাফ', 'ফারহান', 'farhan', 'farhan jump', 'jump', 'fall', 'trip'],
     category: 'sprite_actor',
     format: 'png_spritesheet',
     source: 'builtin',
     url: '/assets/actors/farhan_jump.png',
-    cols: 4,
-    rows: 2,
+    cols: 8,
+    rows: 1,
     frameCount: 8,
     fps: 9,
   },
   {
     id: 'farhan_scared_surprised',
-    name: 'ফারহান ভয় / অবাক হয়েছে (৮-ফ্রেম PNG)',
+    name: 'ফারহান ভয় / অবাক হয়েছে (৮-ফ্রেম 8×1 PNG)',
     keywords: ['ভয়', 'চমকে', 'অবাক', 'আতঙ্ক', 'কান্না', 'ফারহান ভয়', 'ফারহান', 'farhan', 'farhan scared', 'scared', 'surprised', 'shocked'],
     category: 'sprite_actor',
     format: 'png_spritesheet',
     source: 'builtin',
     url: '/assets/actors/farhan_scared_surprised.png',
-    cols: 4,
-    rows: 2,
+    cols: 8,
+    rows: 1,
     frameCount: 8,
     fps: 8,
   },
@@ -1989,20 +1989,26 @@ app.post('/api/generate-video', async (req, res) => {
                 : 'মে-এ্যা-এ্যা! সবুজ মাঠ!');
         const introChars: Array<Record<string, unknown>> = [];
 
+        const scene0MovingIntro = Boolean(hasSinging || hasWalkNear);
         if (hasFarhan) {
           introChars.push(
             buildCanonicalActor({
               actorId: 'farhan',
               spriteId: 'farhan_walk',
-              action: hasSinging ? 'singing' : 'walk_in',
+              action: hasSinging ? 'singing' : hasWalkNear ? 'walk_in' : 'talk',
               expression: 'happy',
               speech: introSpeech,
               voiceEffect: 'normal',
               side: 'left',
-              keyframes: [
-                { t: 0, x: 0.16, y: 0, facing: 1, scale: 1, expression: 'happy' },
-                { t: 1, x: hasCow || hasGoat ? 0.36 : 0.48, y: 0, facing: 1, scale: 1, expression: 'happy' },
-              ],
+              keyframes: scene0MovingIntro
+                ? [
+                    { t: 0, x: 0.16, y: 0, facing: 1, scale: 1, expression: 'happy' },
+                    { t: 1, x: hasCow || hasGoat ? 0.30 : 0.48, y: 0, facing: 1, scale: 1, expression: 'happy' },
+                  ]
+                : [
+                    { t: 0, x: hasCow || hasGoat ? 0.24 : 0.48, y: 0, facing: 1, scale: 1, expression: 'happy' },
+                    { t: 1, x: hasCow || hasGoat ? 0.24 : 0.48, y: 0, facing: 1, scale: 1, expression: 'happy' },
+                  ],
             })
           );
         }
@@ -2017,11 +2023,11 @@ app.post('/api/generate-video', async (req, res) => {
               side: hasFarhan && hasGoat ? 'center' : hasFarhan ? 'right' : 'left',
               keyframes: hasFarhan
                 ? [
-                    { t: 0, x: hasGoat ? 0.56 : 0.74, y: 0, facing: -1, scale: 1, expression: 'deadpan' },
-                    { t: 1, x: hasGoat ? 0.54 : 0.72, y: 0, facing: -1, scale: 1, expression: 'deadpan' },
+                    { t: 0, x: hasGoat ? 0.56 : 0.70, y: 0, facing: -1, scale: 1, expression: 'deadpan' },
+                    { t: 1, x: hasGoat ? 0.56 : 0.70, y: 0, facing: -1, scale: 1, expression: 'deadpan' },
                   ]
                 : [
-                    { t: 0, x: 0.28, y: 0, facing: 1, scale: 1, expression: 'deadpan' },
+                    { t: 0, x: 0.34, y: 0, facing: 1, scale: 1, expression: 'deadpan' },
                     { t: 1, x: 0.34, y: 0, facing: 1, scale: 1, expression: 'deadpan' },
                   ],
             })
@@ -2037,8 +2043,8 @@ app.post('/api/generate-video', async (req, res) => {
               speech: !hasFarhan && !hasCow ? introSpeech : '',
               side: 'right',
               keyframes: [
-                { t: 0, x: 0.78, y: 0, facing: -1, scale: 1, expression: 'happy' },
-                { t: 1, x: 0.75, y: 0, facing: -1, scale: 1, expression: 'happy' },
+                { t: 0, x: 0.80, y: 0, facing: -1, scale: 1, expression: 'happy' },
+                { t: 1, x: 0.80, y: 0, facing: -1, scale: 1, expression: 'happy' },
               ],
             })
           );
@@ -2050,7 +2056,7 @@ app.post('/api/generate-video', async (req, res) => {
           durationSec: 4.0,
           theme: mainBgId,
           backgroundAssetId: mainBgId,
-          parallax: 0.5,
+          parallax: scene0MovingIntro ? 0.35 : 0,
           camera: 'wide',
           sfx: 'pop',
           captionTop: hasSinging
@@ -2154,19 +2160,19 @@ app.post('/api/generate-video', async (req, res) => {
               buildCanonicalActor({
                 actorId: 'farhan',
                 spriteId: farhanChasesAnimal ? 'farhan_walk' : 'farhan_scared_surprised',
-                action: farhanChasesAnimal ? 'idle' : 'scared',
+                action: farhanChasesAnimal ? 'talk' : 'scared',
                 expression: farhanChasesAnimal ? 'angry' : 'shocked',
                 speech: !primaryAnimal ? callerCall : '',
                 side: 'left',
                 keyframes: farhanChasesAnimal
                   ? [
-                      { t: 0, x: 0.28, y: 0, facing: 1, scale: 1, expression: 'confused' },
-                      { t: 1, x: 0.34, y: 0, facing: 1, scale: 1, expression: 'angry' },
+                      { t: 0, x: 0.24, y: 0, facing: 1, scale: 1, expression: 'confused' },
+                      { t: 1, x: 0.28, y: 0, facing: 1, scale: 1, expression: 'angry' },
                     ]
                   : [
-                      { t: 0, x: 0.28, y: 0, facing: 1, scale: 1, expression: 'shocked' },
-                      { t: 0.4, x: 0.26, y: 0.14, facing: 1, scale: 1, expression: 'shocked' },
-                      { t: 1, x: 0.25, y: 0, facing: -1, scale: 1, expression: 'shocked' },
+                      { t: 0, x: 0.24, y: 0, facing: 1, scale: 1, expression: 'shocked' },
+                      { t: 0.5, x: 0.22, y: 0, facing: 1, scale: 1, expression: 'shocked' },
+                      { t: 1, x: 0.22, y: 0, facing: -1, scale: 1, expression: 'shocked' },
                     ],
               })
             );
@@ -2182,8 +2188,8 @@ app.post('/api/generate-video', async (req, res) => {
                 voiceEffect: 'dramatic_boss',
                 side: hasFarhan && hasGoat ? 'center' : hasFarhan ? 'right' : 'left',
                 keyframes: [
-                  { t: 0, x: hasFarhan && hasGoat ? 0.56 : hasFarhan ? 0.68 : 0.34, y: 0, facing: hasFarhan ? -1 : 1, scale: 1.03 },
-                  { t: 1, x: hasFarhan && hasGoat ? 0.54 : hasFarhan ? 0.66 : 0.38, y: 0, facing: hasFarhan ? -1 : 1, scale: 1.05 },
+                  { t: 0, x: hasFarhan && hasGoat ? 0.54 : hasFarhan ? 0.68 : 0.34, y: 0, facing: hasFarhan ? -1 : 1, scale: 1.03 },
+                  { t: 1, x: hasFarhan && hasGoat ? 0.52 : hasFarhan ? 0.66 : 0.36, y: 0, facing: hasFarhan ? -1 : 1, scale: 1.05 },
                 ],
               })
             );
@@ -2200,9 +2206,9 @@ app.post('/api/generate-video', async (req, res) => {
                 voiceEffect: 'cartoon_high',
                 side: 'right',
                 keyframes: [
-                  { t: 0, x: 0.78, y: 0, facing: -1, scale: 1.02 },
-                  { t: 0.5, x: 0.76, y: 0.06, facing: -1, scale: 1.04 },
-                  { t: 1, x: 0.75, y: 0, facing: -1, scale: 1.02 },
+                  { t: 0, x: 0.80, y: 0, facing: -1, scale: 0.96 },
+                  { t: 0.5, x: 0.80, y: 0, facing: -1, scale: 0.98 },
+                  { t: 1, x: 0.80, y: 0, facing: -1, scale: 0.96 },
                 ],
               })
             );
@@ -2219,14 +2225,14 @@ app.post('/api/generate-video', async (req, res) => {
             captionTop: `${getCharacterDisplayName(callerActor)} ডেকে উঠল: ${callerCall}`,
             effects: [
               { t: 0.2, duration: 0.45, type: 'screen_shake', x: 0.5, y: 0.5 },
-              { t: 0.3, duration: 0.6, type: 'sweat_burst', x: 0.32, y: 0.48, targetCharIndex: 0 },
+              { t: 0.3, duration: 0.6, type: 'sweat_burst', x: 0.24, y: 0.48, targetCharIndex: 0 },
             ],
             sfxCues: [{ t: 0.1, sfx: farhanChasesAnimal ? 'pop' : 'dramatic_boom' }],
             characters: reactionChars,
           });
         }
 
-        // Scene 3 & 4: Classic 2-Pass Cartoon Chase (supports 1v1 or all 3!)
+        // Scene 3 & 4: Classic 2-Pass Cartoon Chase (grounded y=0 & clear horizontal separation!)
         if (hasChase && activeActors.length >= 2) {
           const chaserName = getCharacterDisplayName(chaserActor);
           const fleeingName = getCharacterDisplayName(fleeingActor);
@@ -2254,7 +2260,7 @@ app.post('/api/generate-video', async (req, res) => {
           const chaserLine =
             chaserActor === 'farhan' ? 'এই দাঁড়া! আজকে ধরছি!' : '';
 
-          // Pass 1: Right -> Left (or Left -> Right if Farhan chases)
+          // Pass 1: Right -> Left (or Left -> Right if Farhan chases) with >= 0.40 separation
           const pass1Rightward = farhanChasesAnimal;
           const pass1Chars: Array<Record<string, unknown>> = [
             buildCanonicalActor({
@@ -2267,34 +2273,34 @@ app.post('/api/generate-video', async (req, res) => {
               side: pass1Rightward ? 'right' : 'left',
               keyframes: pass1Rightward
                 ? [
-                    { t: 0, x: 0.66, y: 0, facing: 1, scale: 1, expression: 'shocked' },
-                    { t: 0.5, x: 0.96, y: 0.08, facing: 1, scale: 1, expression: 'shocked' },
-                    { t: 1, x: 1.26, y: 0, facing: 1, scale: 1, expression: 'shocked' },
+                    { t: 0, x: 0.72, y: 0, facing: 1, scale: 1, expression: 'shocked' },
+                    { t: 0.5, x: 1.00, y: 0, facing: 1, scale: 1, expression: 'shocked' },
+                    { t: 1, x: 1.28, y: 0, facing: 1, scale: 1, expression: 'shocked' },
                   ]
                 : [
-                    { t: 0, x: 0.36, y: 0, facing: -1, scale: 1, expression: 'shocked' },
-                    { t: 0.45, x: 0.12, y: 0.08, facing: -1, scale: 1, expression: 'shocked' },
-                    { t: 1, x: -0.22, y: 0, facing: -1, scale: 1, expression: 'shocked' },
+                    { t: 0, x: 0.24, y: 0, facing: -1, scale: 1, expression: 'shocked' },
+                    { t: 0.5, x: -0.01, y: 0, facing: -1, scale: 1, expression: 'shocked' },
+                    { t: 1, x: -0.26, y: 0, facing: -1, scale: 1, expression: 'shocked' },
                   ],
             }),
             buildCanonicalActor({
               actorId: chaserActor,
               spriteId: chaserSprite,
-              action: chaserActor === 'cow' ? 'charge_butt' : 'chasing',
+              action: 'chasing',
               expression: 'angry',
               speech: chaserLine,
               voiceEffect: chaserActor === 'cow' ? 'dramatic_boss' : 'normal',
               side: pass1Rightward ? 'left' : 'right',
               keyframes: pass1Rightward
                 ? [
-                    { t: 0, x: 0.32, y: 0, facing: 1, scale: 1.02, expression: 'angry' },
-                    { t: 0.5, x: 0.68, y: 0.05, facing: 1, scale: 1.02, expression: 'angry' },
-                    { t: 1, x: 1.04, y: 0, facing: 1, scale: 1.02, expression: 'angry' },
+                    { t: 0, x: 0.28, y: 0, facing: 1, scale: 1.02, expression: 'angry' },
+                    { t: 0.5, x: 0.58, y: 0, facing: 1, scale: 1.02, expression: 'angry' },
+                    { t: 1, x: 0.88, y: 0, facing: 1, scale: 1.02, expression: 'angry' },
                   ]
                 : [
-                    { t: 0, x: 0.68, y: 0, facing: -1, scale: 1.03, expression: 'angry' },
-                    { t: 0.5, x: 0.36, y: 0.04, facing: -1, scale: 1.04, expression: 'angry' },
-                    { t: 1, x: -0.04, y: 0, facing: -1, scale: 1.04, expression: 'angry' },
+                    { t: 0, x: 0.66, y: 0, facing: -1, scale: 1.03, expression: 'angry' },
+                    { t: 0.5, x: 0.37, y: 0, facing: -1, scale: 1.04, expression: 'angry' },
+                    { t: 1, x: 0.08, y: 0, facing: -1, scale: 1.04, expression: 'angry' },
                   ],
             }),
           ];
@@ -2305,18 +2311,25 @@ app.post('/api/generate-video', async (req, res) => {
                 actorId: thirdActor,
                 spriteId:
                   thirdActor === 'farhan'
-                    ? 'farhan_scared_surprised'
+                    ? 'farhan_run'
                     : thirdActor === 'cow'
-                      ? 'cow_talking_mooing'
-                      : 'goat_scared',
-                action: 'scared',
-                expression: 'shocked',
+                      ? 'cow_run'
+                      : 'goat_run',
+                action: 'run',
+                expression: 'angry',
                 speech: '',
                 side: 'right',
-                keyframes: [
-                  { t: 0, x: 0.84, y: 0, facing: -1, scale: 0.94, expression: 'shocked' },
-                  { t: 1, x: 0.82, y: 0.05, facing: -1, scale: 0.94, expression: 'shocked' },
-                ],
+                keyframes: pass1Rightward
+                  ? [
+                      { t: 0, x: -0.04, y: 0, facing: 1, scale: 0.94, expression: 'shocked' },
+                      { t: 0.5, x: 0.24, y: 0, facing: 1, scale: 0.94, expression: 'shocked' },
+                      { t: 1, x: 0.54, y: 0, facing: 1, scale: 0.94, expression: 'shocked' },
+                    ]
+                  : [
+                      { t: 0, x: 0.98, y: 0, facing: -1, scale: 0.94, expression: 'angry' },
+                      { t: 0.5, x: 0.68, y: 0, facing: -1, scale: 0.94, expression: 'angry' },
+                      { t: 1, x: 0.38, y: 0, facing: -1, scale: 0.94, expression: 'angry' },
+                    ],
               })
             );
           }
@@ -2326,7 +2339,7 @@ app.post('/api/generate-video', async (req, res) => {
             durationSec: 3.4,
             theme: mainBgId,
             backgroundAssetId: mainBgId,
-            parallax: pass1Rightward ? 0.88 : -0.9,
+            parallax: pass1Rightward ? 0.75 : -0.75,
             camera: 'shake',
             sfx: 'scream_sting',
             captionTop: `${chaserName} রেগে ${fleeingName}কে দৌড়ানি দিল!`,
@@ -2339,7 +2352,7 @@ app.post('/api/generate-video', async (req, res) => {
             characters: pass1Chars,
           });
 
-          // Pass 2: Enter from Left -> Sprint Across Road to Right Exit!
+          // Pass 2: Enter from Left -> Sprint Across Road to Right Exit with clear spacing!
           const pass2Chars: Array<Record<string, unknown>> = [
             buildCanonicalActor({
               actorId: fleeingActor,
@@ -2350,9 +2363,9 @@ app.post('/api/generate-video', async (req, res) => {
               voiceEffect: fleeingActor === 'goat' ? 'cartoon_high' : 'panicked',
               side: 'right',
               keyframes: [
-                { t: 0, x: -0.16, y: 0, facing: 1, scale: 1, expression: 'crying' },
-                { t: 0.5, x: 0.56, y: 0.06, facing: 1, scale: 1, expression: 'crying' },
-                { t: 1, x: 1.22, y: 0, facing: 1, scale: 1, expression: 'crying' },
+                { t: 0, x: -0.04, y: 0, facing: 1, scale: 1, expression: 'crying' },
+                { t: 0.5, x: 0.60, y: 0, facing: 1, scale: 1, expression: 'crying' },
+                { t: 1, x: 1.24, y: 0, facing: 1, scale: 1, expression: 'crying' },
               ],
             }),
             buildCanonicalActor({
@@ -2364,9 +2377,9 @@ app.post('/api/generate-video', async (req, res) => {
               voiceEffect: chaserActor === 'cow' ? 'dramatic_boss' : 'normal',
               side: 'left',
               keyframes: [
-                { t: 0, x: -0.44, y: 0, facing: 1, scale: 1.03, expression: 'angry' },
-                { t: 0.5, x: 0.28, y: 0.04, facing: 1, scale: 1.04, expression: 'angry' },
-                { t: 1, x: 0.98, y: 0, facing: 1, scale: 1.04, expression: 'angry' },
+                { t: 0, x: -0.46, y: 0, facing: 1, scale: 1.03, expression: 'angry' },
+                { t: 0.5, x: 0.18, y: 0, facing: 1, scale: 1.04, expression: 'angry' },
+                { t: 1, x: 0.82, y: 0, facing: 1, scale: 1.04, expression: 'angry' },
               ],
             }),
           ];
@@ -2381,14 +2394,14 @@ app.post('/api/generate-video', async (req, res) => {
                     : thirdActor === 'cow'
                       ? 'cow_run'
                       : 'goat_run',
-                action: 'flee',
+                action: 'run',
                 expression: 'shocked',
                 speech: thirdActor === 'goat' ? 'মে-এ্যা!' : '',
                 side: 'left',
                 keyframes: [
-                  { t: 0, x: -0.62, y: 0, facing: 1, scale: 0.94, expression: 'shocked' },
-                  { t: 0.5, x: 0.08, y: 0.03, facing: 1, scale: 0.94, expression: 'shocked' },
-                  { t: 1, x: 0.78, y: 0, facing: 1, scale: 0.94, expression: 'shocked' },
+                  { t: 0, x: -0.78, y: 0, facing: 1, scale: 0.94, expression: 'shocked' },
+                  { t: 0.5, x: -0.14, y: 0, facing: 1, scale: 0.94, expression: 'shocked' },
+                  { t: 1, x: 0.50, y: 0, facing: 1, scale: 0.94, expression: 'shocked' },
                 ],
               })
             );
@@ -2399,7 +2412,7 @@ app.post('/api/generate-video', async (req, res) => {
             durationSec: 3.6,
             theme: chaseBg2,
             backgroundAssetId: chaseBg2,
-            parallax: 0.95,
+            parallax: 0.78,
             camera: 'wide',
             sfx: 'punchline',
             captionTop: `${fleeingName} ভয়ে পালাচ্ছে, পিছে দৌড়াচ্ছে ${chaserName}!`,
@@ -2592,24 +2605,29 @@ app.post('/api/generate-video', async (req, res) => {
                     { t: 0, x: baseX, y: 0, facing: facingTowardCenter, scale: 1.02, expression },
                     {
                       t: 1,
-                      x: Math.max(0.08, Math.min(0.9, baseX + facingTowardCenter * 0.28)),
-                      y: 0.04,
+                      x: Math.max(0.06, Math.min(0.92, baseX + facingTowardCenter * 0.24)),
+                      y: 0,
                       facing: facingTowardCenter,
                       scale: 1.04,
                       expression,
                     },
                   ]
-                : [
-                    {
-                      t: 0,
-                      x: Math.max(0.14, Math.min(0.86, baseX - facingTowardCenter * 0.04)),
-                      y: 0,
-                      facing: facingTowardCenter,
-                      scale: 1,
-                      expression,
-                    },
-                    { t: 1, x: baseX, y: 0, facing: facingTowardCenter, scale: 1, expression },
-                  ];
+                : lineHasWalk && !parsedLine.hasSpeakerPrefix
+                  ? [
+                      {
+                        t: 0,
+                        x: Math.max(0.12, Math.min(0.88, baseX - facingTowardCenter * 0.08)),
+                        y: 0,
+                        facing: facingTowardCenter,
+                        scale: 1,
+                        expression,
+                      },
+                      { t: 1, x: baseX, y: 0, facing: facingTowardCenter, scale: 1, expression },
+                    ]
+                  : [
+                      { t: 0, x: baseX, y: 0, facing: facingTowardCenter, scale: 1, expression },
+                      { t: 1, x: baseX, y: 0, facing: facingTowardCenter, scale: 1, expression },
+                    ];
 
             return buildCanonicalActor({
               actorId,
@@ -2641,8 +2659,8 @@ app.post('/api/generate-video', async (req, res) => {
                 voiceEffect: 'normal',
                 speech: '',
                 keyframes: [
-                  { t: 0, x: 0.82, y: 0, facing: -1, scale: 1 },
-                  { t: 1, x: 0.78, y: 0, facing: -1, scale: 1 },
+                  { t: 0, x: 0.80, y: 0, facing: -1, scale: 1 },
+                  { t: 1, x: 0.80, y: 0, facing: -1, scale: 1 },
                 ],
               });
             }
@@ -2654,8 +2672,8 @@ app.post('/api/generate-video', async (req, res) => {
             durationSec: Math.max(3.0, Math.min(5.5, 2.4 + spokenText.length * 0.06)),
             theme: sceneBg,
             backgroundAssetId: sceneBg,
-            parallax: lineHasChase ? -0.7 : lineHasSing ? 0.45 : 0.15,
-            camera: lineHasChase ? 'shake' : bIdx % 3 === 1 ? 'zoom_right' : 'wide',
+            parallax: lineHasChase ? -0.7 : lineHasSing || (lineHasWalk && !parsedLine.hasSpeakerPrefix) ? 0.35 : 0,
+            camera: lineHasChase ? 'shake' : 'wide',
             sfx: lineHasChase ? 'scream_sting' : 'pop',
             captionTop: parsedLine.hasSpeakerPrefix
               ? `${speakerLabel}: ${spokenText}`.slice(0, 64)
@@ -2692,7 +2710,7 @@ app.post('/api/generate-video', async (req, res) => {
           durationSec: 4.0,
           theme: mainBgId,
           backgroundAssetId: mainBgId,
-          parallax: 0.2,
+          parallax: 0,
           camera: 'wide',
           sfx: 'pop',
           captionTop: cleanedDisplayScript.slice(0, 64) || 'ফারহান, গরু ও ছাগল',
@@ -2706,8 +2724,8 @@ app.post('/api/generate-video', async (req, res) => {
               speech: idx === 0 ? cleanedDisplayScript.slice(0, 90) : '',
               side: idx === 0 ? 'left' : idx === 1 ? 'right' : 'center',
               keyframes: [
-                { t: 0, x: idx === 0 ? 0.3 : idx === 1 ? 0.7 : 0.5, y: 0, facing: idx === 1 ? -1 : 1, scale: 1 },
-                { t: 1, x: idx === 0 ? 0.34 : idx === 1 ? 0.66 : 0.5, y: 0, facing: idx === 1 ? -1 : 1, scale: 1 },
+                { t: 0, x: idx === 0 ? 0.26 : idx === 1 ? 0.72 : 0.5, y: 0, facing: idx === 1 ? -1 : 1, scale: 1 },
+                { t: 1, x: idx === 0 ? 0.26 : idx === 1 ? 0.72 : 0.5, y: 0, facing: idx === 1 ? -1 : 1, scale: 1 },
               ],
             })
           ),
@@ -2825,9 +2843,9 @@ AVAILABLE ASSET CATALOG (USER-UPLOADED + BUILT-IN):
 - Sprite-Sheet Characters ("spriteAssetId" when kind="sprite_actor"): ${availableSpriteActors || 'none'}
 
 ANIMATION & KEYFRAME DIRECTION RULES:
-- Canvas coordinates: x = 0.0 (left edge) to 1.0 (right edge), center = 0.5. Keep resting characters inside x = 0.22 to 0.76 so they never clip off screen edges; for offscreen entrances/exits animate x from/to -0.20 or 1.20.
+- Canvas coordinates: x = 0.0 (left edge) to 1.0 (right edge), center = 0.5. Keep resting/talking characters stationary inside x = 0.22 to 0.78 (same x at t=0 and t=1, parallax: 0) so dialogue feels calm and grounded; for running/chasing entrances/exits animate x from/to -0.25 or 1.25 and keep at least 0.38 horizontal spacing between Farhan and Cow/Goat.
 - Movement continuity: A moving character MUST face the direction it moves (facing: 1 right, -1 left).
-- Vertical y: 0.0 = ground, y = +0.12 to +0.34 for jumping.
+- Vertical y: ALWAYS keep y = 0.0 on the ground for standing, talking, grazing, angry, running, fleeing, or cow-butting scenes! Only use y = +0.12 to +0.25 when explicitly jumping (farhan_jump).
 - For sprite_actor: ALWAYS leave "spriteFrame" UNSET during walking/running/moving keyframes so all sprite sheet frames animate smoothly!
 - Scene "effects": ALWAYS set "targetCharIndex" (0-based index in scene.characters) for character-targeted effects.`;
 
@@ -3121,14 +3139,14 @@ Output JSON with:
           if (
             spLow === 'cow_run' ||
             spLow === 'cow_attacking' ||
-            /(run|flee|chase|charge|attack|dour|দৌড়|তাড়া|দৌড়ানি)/.test(actionLow) ||
+            /(run|flee|chase|attack|dour|দৌড়|তাড়া|দৌড়ানি)/.test(actionLow) ||
             /(তাড়া|দৌড়ানি|দৌড়|তেড়ে|আক্রমণ|ধাক্কা|\brun(?:ning)?\b|\bchas(?:e|ing)\b)/.test(ctxLow)
           ) {
             return findById('cow_run');
           }
           if (
             spLow === 'cow_angry' ||
-            /(angry|mad|butt|গুতো|গুঁতো|রাগ|রেগে)/.test(ctxLow) ||
+            /(angry|mad|butt|charge|গুতো|গুঁতো|রাগ|রেগে)/.test(ctxLow) ||
             exprLow === 'angry'
           ) {
             return findById('cow_angry');
@@ -3388,19 +3406,74 @@ Output JSON with:
             const firstX = Number(kfs[0]?.x);
             const lastX = Number(kfs[kfs.length - 1]?.x);
             const totalDx = lastX - firstX;
-            if (Number.isFinite(totalDx) && Math.abs(totalDx) > 0.14) {
-              const expectedFacing = totalDx > 0 ? 1 : -1;
-              nextCh.keyframes = kfs.map((kf) => ({ ...kf, facing: expectedFacing }));
-            }
+            const spriteIdLow = String(nextCh.spriteAssetId || '').toLowerCase();
+            const actLow = String(nextCh.action || '').toLowerCase();
+            const isExplicitJump =
+              spriteIdLow === 'farhan_jump' || /(jump|leap|লাফ|পড়ে)/.test(actLow);
+            const expectedFacing =
+              Number.isFinite(totalDx) && Math.abs(totalDx) > 0.14
+                ? totalDx > 0
+                  ? 1
+                  : -1
+                : null;
+            nextCh.keyframes = kfs.map((kf) => ({
+              ...kf,
+              // Keep feet planted on ground unless explicitly jumping (never float during flee/butt/run)
+              y: isExplicitJump ? Number(kf.y || 0) : 0,
+              ...(expectedFacing !== null ? { facing: expectedFacing } : {}),
+            }));
           }
 
           delete nextCh.actorDescription;
           resolvedChars.push(nextCh);
         }
 
+        // Guarantee comfortable horizontal spacing during running/chasing scenes so characters never overlap
+        const movingChars = resolvedChars.filter((rc) => {
+          const kfs = Array.isArray(rc.keyframes) ? (rc.keyframes as Array<Record<string, unknown>>) : [];
+          if (kfs.length < 2) return false;
+          const dx = Math.abs(Number(kfs[kfs.length - 1]?.x) - Number(kfs[0]?.x));
+          return dx >= 0.3;
+        });
+        if (movingChars.length >= 2) {
+          const leadChar = movingChars[0];
+          const leadKfs = leadChar.keyframes as Array<Record<string, unknown>>;
+          const leadDir = Math.sign(Number(leadKfs[leadKfs.length - 1]?.x) - Number(leadKfs[0]?.x)) || 1;
+          // Sort so lead runner stays ahead in travel direction and followers trail with >= 0.36 gap
+          movingChars.sort((a, b) => {
+            const ax = Number(((a.keyframes as Array<Record<string, unknown>>)[0] || {}).x || 0);
+            const bx = Number(((b.keyframes as Array<Record<string, unknown>>)[0] || {}).x || 0);
+            return leadDir > 0 ? bx - ax : ax - bx;
+          });
+          for (let m = 1; m < movingChars.length; m++) {
+            const prevKfs = movingChars[m - 1].keyframes as Array<Record<string, unknown>>;
+            const currKfs = movingChars[m].keyframes as Array<Record<string, unknown>>;
+            const prevStart = Number(prevKfs[0]?.x || 0);
+            const currStart = Number(currKfs[0]?.x || 0);
+            const actualGap = (prevStart - currStart) * leadDir;
+            if (actualGap < 0.36) {
+              const shift = (0.36 - actualGap) * leadDir;
+              movingChars[m].keyframes = currKfs.map((kf) => ({
+                ...kf,
+                x: Number((Number(kf.x || 0) - shift).toFixed(2)),
+              }));
+            }
+          }
+        }
+
         const existingEffects = Array.isArray(sc.effects)
           ? ([...sc.effects] as Array<Record<string, unknown>>)
           : [];
+
+        const maxCharTravel = resolvedChars.reduce((max, rc) => {
+          const kfs = Array.isArray(rc.keyframes) ? (rc.keyframes as Array<Record<string, unknown>>) : [];
+          if (kfs.length < 2) return max;
+          return Math.max(max, Math.abs(Number(kfs[kfs.length - 1]?.x) - Number(kfs[0]?.x)));
+        }, 0);
+        const safeParallax =
+          maxCharTravel < 0.14
+            ? 0
+            : Math.max(-0.82, Math.min(0.82, Number(sc.parallax || 0)));
 
         const cleanedScene: Record<string, unknown> = {
           ...sc,
@@ -3408,6 +3481,7 @@ Output JSON with:
           durationSec: Math.max(2.2, Math.min(9.5, Number(sc.durationSec) || 4.0)),
           theme: themeVal || resolvedBgId || 'feild',
           backgroundAssetId: resolvedBgId || undefined,
+          parallax: safeParallax,
           ...(backgroundInlineSvg ? { backgroundInlineSvg } : {}),
           captionTop: normalizeScriptActors(String(sc.captionTop || '')),
           effects: existingEffects,

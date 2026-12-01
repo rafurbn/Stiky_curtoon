@@ -11,6 +11,7 @@ import {
 import type { HybridAssetCategory, HybridAssetItem } from '../types/comic';
 import {
   getCachedAssetCatalog,
+  getSpriteSheetMetrics,
   isAudioAssetCategory,
   loadImageFromUrl,
   refreshAssetCatalog,
@@ -94,18 +95,25 @@ function SpritePreviewCanvas({ asset, animate = true }: SpritePreviewCanvasProps
       } else if (isSheet) {
         const elapsed = (performance.now() - startWall) / 1000;
         const frameIdx = animate ? Math.floor(elapsed * fps) % frameCount : 0;
+        const metrics = getSpriteSheetMetrics(loadedImg);
+        const frameRect =
+          metrics?.frameRects && metrics.frameRects.length > 0
+            ? metrics.frameRects[frameIdx % metrics.frameRects.length]
+            : null;
         const col = frameIdx % cols;
         const row = Math.floor(frameIdx / cols);
-        const cw = loadedImg.naturalWidth / cols;
-        const ch = loadedImg.naturalHeight / rows;
+        const sx = frameRect ? frameRect.sx : col * (loadedImg.naturalWidth / cols);
+        const sy = frameRect ? frameRect.sy : row * (loadedImg.naturalHeight / rows);
+        const cw = frameRect ? frameRect.sw : loadedImg.naturalWidth / cols;
+        const ch = frameRect ? frameRect.sh : loadedImg.naturalHeight / rows;
         const pad = 10;
         const scale = Math.min((w - pad * 2) / cw, (h - pad * 2) / ch);
         const dw = cw * scale;
         const dh = ch * scale;
         ctx.drawImage(
           loadedImg,
-          col * cw,
-          row * ch,
+          sx,
+          sy,
           cw,
           ch,
           (w - dw) / 2,
