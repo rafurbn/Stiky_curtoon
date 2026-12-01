@@ -317,6 +317,24 @@ const imageCache = new Map<string, HTMLImageElement>();
 const spriteMetricsByImg = new WeakMap<HTMLImageElement, SpriteSheetMetrics>();
 const fallbackDataUrlByAssetUrl = new Map<string, string>();
 const pendingLoads = new Map<string, Promise<HTMLImageElement | null>>();
+const imageLoadListeners = new Set<() => void>();
+
+function notifyImageLoadListeners() {
+  imageLoadListeners.forEach((cb) => {
+    try {
+      cb();
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
+
+export function subscribeAssetImageLoads(listener: () => void): () => void {
+  imageLoadListeners.add(listener);
+  return () => {
+    imageLoadListeners.delete(listener);
+  };
+}
 
 export function isAudioAssetCategory(cat?: HybridAssetItem['category']): boolean {
   return cat === 'audio_song' || cat === 'audio_bgm' || cat === 'audio_sfx';
@@ -788,38 +806,27 @@ export function loadImageFromUrl(
   };
 
   const p = new Promise<HTMLImageElement | null>((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      finalizeLoaded(img)
+    const finishSuccess = (loadedImg: HTMLImageElement) => {
+      finalizeLoaded(loadedImg)
         .then((readyImg) => {
           imageCache.set(url, readyImg);
           pendingLoads.delete(url);
+          notifyImageLoadListeners();
           resolve(readyImg);
         })
         .catch(() => {
-          imageCache.set(url, img);
+          imageCache.set(url, loadedImg);
           pendingLoads.delete(url);
-          resolve(img);
+          notifyImageLoadListeners();
+          resolve(loadedImg);
         });
     };
-    img.onerror = () => {
+
+    const tryBackupOrNull = () => {
       const backup = fallbackDataUrlByAssetUrl.get(url);
       if (backup && backup !== url) {
         const retryImg = new Image();
-        retryImg.onload = () => {
-          finalizeLoaded(retryImg)
-            .then((readyImg) => {
-              imageCache.set(url, readyImg);
-              pendingLoads.delete(url);
-              resolve(readyImg);
-            })
-            .catch(() => {
-              imageCache.set(url, retryImg);
-              pendingLoads.delete(url);
-              resolve(retryImg);
-            });
-        };
+        retryImg.onload = () => finishSuccess(retryImg);
         retryImg.onerror = () => {
           pendingLoads.delete(url);
           resolve(null);
@@ -829,6 +836,21 @@ export function loadImageFromUrl(
       }
       pendingLoads.delete(url);
       resolve(null);
+    };
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => finishSuccess(img);
+    img.onerror = () => {
+      // Retry without crossOrigin if a proxy/CDN stripped CORS headers on same-origin assets
+      if (!url.startsWith('data:') && !url.startsWith('blob:')) {
+        const plainImg = new Image();
+        plainImg.onload = () => finishSuccess(plainImg);
+        plainImg.onerror = () => tryBackupOrNull();
+        plainImg.src = url;
+        return;
+      }
+      tryBackupOrNull();
     };
     img.src = url;
   });

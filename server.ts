@@ -45,6 +45,19 @@ app.use(
     maxAge: 0,
     setHeaders: (res) => {
       res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    },
+  })
+);
+app.use(
+  '/assets',
+  express.static(path.resolve(__dirname, 'dist', 'assets'), {
+    maxAge: 0,
+    setHeaders: (res) => {
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     },
   })
 );
@@ -955,6 +968,8 @@ app.get('/api/assets/file/:filename', async (req, res) => {
     await fs.access(filePath);
     res.setHeader('Content-Type', mime);
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     return res.sendFile(filePath);
   } catch {
     return res.status(404).json({ error: 'অ্যাসেট ফাইল পাওয়া যায়নি।' });
@@ -4297,6 +4312,12 @@ async function startServer() {
         },
       })
     );
+    app.get('/assets/*', (_req, res) => {
+      return res.status(404).send('Asset not found');
+    });
+    app.get('/api/*', (_req, res) => {
+      return res.status(404).json({ error: 'API route not found' });
+    });
     app.get('*', (_req, res) => {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
       res.sendFile(path.join(distPath, 'index.html'));

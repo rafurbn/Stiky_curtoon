@@ -57,6 +57,7 @@ import {
   refreshAssetCatalog,
   resolveSpriteAssetForCharacter,
   saveUploadedAssetLocally,
+  subscribeAssetImageLoads,
 } from '../lib/hybridSpriteCatalog';
 import { startVideoAudioSession, type AudioSession } from '../lib/videoAudioEngine';
 import { prepareLipSyncForScript } from '../lib/lipSyncAnalyzer';
@@ -217,6 +218,9 @@ export function VideoStudioView({
   const totalDuration = video.scenes.reduce((acc, s) => acc + Math.max(1.5, s.durationSec), 0);
 
   useEffect(() => {
+    const unsubscribe = subscribeAssetImageLoads(() => {
+      setAssetLoadTick((t) => t + 1);
+    });
     fetch('/api/health').catch(() => {});
     preloadThemeBackgrounds().catch(() => {});
     refreshAssetCatalog()
@@ -225,6 +229,9 @@ export function VideoStudioView({
         setAssetLoadTick((t) => t + 1);
       })
       .catch(() => {});
+    return () => {
+      unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -369,7 +376,10 @@ export function VideoStudioView({
       }
     }
 
-    await prepareLipSyncForScript(workingVideo).catch(() => {});
+    await Promise.all([
+      prepareLipSyncForScript(workingVideo).catch(() => {}),
+      preloadScriptAssets(workingVideo).catch(() => {}),
+    ]);
 
     const workingTotalDuration = workingVideo.scenes.reduce(
       (acc, s) => acc + Math.max(1.5, s.durationSec),
