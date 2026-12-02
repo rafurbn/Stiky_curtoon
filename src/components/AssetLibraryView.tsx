@@ -159,6 +159,61 @@ function SpritePreviewCanvas({ asset, animate = true }: SpritePreviewCanvasProps
   );
 }
 
+function inferSpriteGridFromFile(
+  file: File,
+  fallbackCols: number,
+  fallbackRows: number
+): Promise<{ cols: number; rows: number; frameCount: number }> {
+  const nameMatch = file.name.toLowerCase().match(/_(\d+)x(\d+)(?:_|\.)/);
+  if (nameMatch) {
+    const c = Math.max(1, Math.min(16, Number(nameMatch[1]) || fallbackCols));
+    const r = Math.max(1, Math.min(8, Number(nameMatch[2]) || fallbackRows));
+    return Promise.resolve({ cols: c, rows: r, frameCount: c * r });
+  }
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith('.svg') || !file.type.startsWith('image/')) {
+    return Promise.resolve({ cols: fallbackCols, rows: fallbackRows, frameCount: fallbackCols * fallbackRows });
+  }
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const w = img.naturalWidth || 0;
+      const h = img.naturalHeight || 0;
+      if (w > 0 && h > 0) {
+        const ratio = w / h;
+        if (ratio >= 3.3 && w >= 1200) {
+          resolve({ cols: 8, rows: 1, frameCount: 8 });
+          return;
+        }
+        if (ratio >= 1.55 && ratio <= 2.15 && h >= 500) {
+          resolve({ cols: 4, rows: 2, frameCount: 8 });
+          return;
+        }
+        if (ratio >= 2.35 && ratio < 3.3) {
+          resolve({ cols: 4, rows: 1, frameCount: 4 });
+          return;
+        }
+      }
+      resolve({ cols: fallbackCols, rows: fallbackRows, frameCount: fallbackCols * fallbackRows });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve({ cols: fallbackCols, rows: fallbackRows, frameCount: fallbackCols * fallbackRows });
+    };
+    img.src = url;
+  });
+}
+
+const ACTOR_TAG_ALIASES: Record<'auto' | 'farhan' | 'cow' | 'goat' | 'all', string[]> = {
+  auto: [],
+  farhan: ['farhan', 'ফারহান', 'ছেলে'],
+  cow: ['cow', 'গরু'],
+  goat: ['goat', 'ছাগল'],
+  all: ['farhan', 'ফারহান', 'cow', 'গরু', 'goat', 'ছাগল'],
+};
+
 interface AssetLibraryViewProps {
   onAssetsUpdated?: (assets: HybridAssetItem[]) => void;
 }
@@ -168,16 +223,18 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
   const [filterCat, setFilterCat] = useState<'all' | 'background' | 'sprite_actor' | 'audio'>('all');
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Upload form state
-  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  // Upload form state (supports single or 100+ batch uploads)
+  const [uploadFiles, setUploadFiles] = useState<File[]>([]);
   const [uploadPreviewUrl, setUploadPreviewUrl] = useState<string>('');
   const [uploadName, setUploadName] = useState('');
   const [uploadCategory, setUploadCategory] = useState<HybridAssetCategory>('sprite_actor');
+  const [uploadActorTag, setUploadActorTag] = useState<'auto' | 'farhan' | 'cow' | 'goat' | 'all'>('auto');
   const [uploadKeywords, setUploadKeywords] = useState('');
   const [uploadCols, setUploadCols] = useState(4);
   const [uploadRows, setUploadRows] = useState(1);
   const [uploadFrameCount, setUploadFrameCount] = useState(4);
   const [uploadFps, setUploadFps] = useState(7);
+  const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(null);
   const [isUploading, setIsUploading] = useState(false);
 
   // AI SVG Generator state
@@ -202,18 +259,20 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
     };
   }, [uploadPreviewUrl]);
 
-  const handleSelectFile = (file: File | undefined) => {
+  const handleSelectFiles = (fileList: FileList | null) => {
     if (uploadPreviewUrl) URL.revokeObjectURL(uploadPreviewUrl);
-    if (!file) {
-      setUploadFile(null);
+    const files = fileList ? Array.from(fileList) : [];
+    if (files.length === 0) {
+      setUploadFiles([]);
       setUploadPreviewUrl('');
       return;
     }
-    setUploadFile(file);
-    setUploadPreviewUrl(URL.createObjectURL(file));
-    const lowerName = file.name.toLowerCase();
+    const first = files[0];
+    setUploadFiles(files);
+    setUploadPreviewUrl(files.length === 1 ? URL.createObjectURL(first) : '');
+    const lowerName = first.name.toLowerCase();
     const isAudio =
-      file.type.startsWith('audio/') ||
+      first.type.startsWith('audio/') ||
       ['.mp3', '.wav', '.ogg', '.m4a'].some((ext) => lowerName.endsWith(ext));
     if (isAudio && !isAudioAssetCategory(uploadCategory)) {
       setUploadCategory('audio_song');
@@ -223,46 +282,103 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
       setUploadRows(1);
       setUploadFrameCount(4);
     }
-    if (!uploadName.trim()) {
-      setUploadName(file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '));
+    if (!isAudio && files.length === 1) {
+      void inferSpriteGridFromFile(first, uploadCols, uploadRows).then((g) => {
+        setUploadCols(g.cols);
+        setUploadRows(g.rows);
+        setUploadFrameCount(g.frameCount);
+      });
+    }
+    if (files.length === 1 && !uploadName.trim()) {
+      setUploadName(first.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '));
+    } else if (files.length > 1) {
+      setUploadName('');
     }
   };
 
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!uploadFile) {
+    if (uploadFiles.length === 0) {
       setStatusMsg({
         type: 'err',
-        text: 'অনুগ্রহ করে একটি SVG, PNG, MP3 অথবা WAV ফাইল নির্বাচন করুন।',
+        text: 'অনুগ্রহ করে অন্তত একটি SVG, PNG, MP3 অথবা WAV ফাইল নির্বাচন করুন।',
       });
       return;
     }
     setIsUploading(true);
+    setUploadProgress({ done: 0, total: uploadFiles.length });
     setStatusMsg(null);
+    let uploadedCount = 0;
+    let lastUploadedName = '';
     try {
-      const dataUrl = await fileToDataUrl(uploadFile).catch(() => '');
-      const form = new FormData();
-      form.append('file', uploadFile);
-      form.append('name', uploadName.trim() || uploadFile.name);
-      form.append('category', uploadCategory);
-      form.append('keywords', uploadKeywords.trim());
-      form.append('cols', String(uploadCols));
-      form.append('rows', String(uploadRows));
-      form.append('frameCount', String(uploadFrameCount));
-      form.append('fps', String(uploadFps));
+      for (let i = 0; i < uploadFiles.length; i++) {
+        const file = uploadFiles[i];
+        const lowerFile = file.name.toLowerCase();
+        const fileIsAudio =
+          file.type.startsWith('audio/') ||
+          ['.mp3', '.wav', '.ogg', '.m4a'].some((ext) => lowerFile.endsWith(ext));
+        const itemCategory: HybridAssetCategory = fileIsAudio
+          ? isAudioAssetCategory(uploadCategory)
+            ? uploadCategory
+            : 'audio_song'
+          : isAudioAssetCategory(uploadCategory)
+            ? 'sprite_actor'
+            : uploadCategory;
 
-      const res = await fetch('/api/assets/upload', {
-        method: 'POST',
-        body: form,
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'আপলোড ব্যর্থ হয়েছে।');
+        const cleanName =
+          uploadFiles.length === 1 && uploadName.trim()
+            ? uploadName.trim()
+            : file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || file.name;
 
-      if (data.asset && dataUrl) {
-        await saveCustomAssetToVault(data.asset, dataUrl);
+        const grid =
+          itemCategory === 'sprite_actor'
+            ? uploadFiles.length === 1
+              ? { cols: uploadCols, rows: uploadRows, frameCount: uploadFrameCount }
+              : await inferSpriteGridFromFile(file, uploadCols, uploadRows)
+            : { cols: 1, rows: 1, frameCount: 1 };
+
+        const actorAliases =
+          itemCategory === 'sprite_actor' ? ACTOR_TAG_ALIASES[uploadActorTag] : [];
+        const fileTokens = cleanName
+          .toLowerCase()
+          .split(/[\s,_\-।()]+/)
+          .map((w) => w.trim())
+          .filter((w) => w.length >= 2);
+        const userKwTokens = uploadKeywords
+          .split(/[,।\n]+/)
+          .map((k) => k.trim())
+          .filter(Boolean);
+        const mergedKeywords = Array.from(
+          new Set([...actorAliases, ...userKwTokens, ...fileTokens, cleanName.toLowerCase()])
+        );
+
+        const dataUrl = await fileToDataUrl(file).catch(() => '');
+        const form = new FormData();
+        form.append('file', file);
+        form.append('name', cleanName);
+        form.append('category', itemCategory);
+        form.append('keywords', mergedKeywords.join(', '));
+        form.append('cols', String(grid.cols));
+        form.append('rows', String(grid.rows));
+        form.append('frameCount', String(grid.frameCount));
+        form.append('fps', String(uploadFps));
+
+        const res = await fetch('/api/assets/upload', {
+          method: 'POST',
+          body: form,
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `"${file.name}" আপলোড ব্যর্থ হয়েছে।`);
+
+        if (data.asset && dataUrl) {
+          await saveCustomAssetToVault(data.asset, dataUrl);
+        }
+        uploadedCount++;
+        lastUploadedName = data.asset?.name || cleanName;
+        setUploadProgress({ done: uploadedCount, total: uploadFiles.length });
       }
 
-      setUploadFile(null);
+      setUploadFiles([]);
       if (uploadPreviewUrl) URL.revokeObjectURL(uploadPreviewUrl);
       setUploadPreviewUrl('');
       setUploadName('');
@@ -270,15 +386,20 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
       await reloadAssets();
       setStatusMsg({
         type: 'ok',
-        text: `"${data.asset?.name || 'নতুন অ্যাসেট'}" হাইব্রিড লাইব্রেরিতে যুক্ত হয়েছে (ব্রাউজার ব্যাকআপসহ)!`,
+        text:
+          uploadedCount === 1
+            ? `"${lastUploadedName}" হাইব্রিড লাইব্রেরিতে যুক্ত হয়েছে (ব্রাউজার ব্যাকআপসহ)!`
+            : `${uploadedCount}টি ফাইল একসাথে হাইব্রিড লাইব্রেরিতে যুক্ত হয়েছে (ব্রাউজার ব্যাকআপসহ)!`,
       });
     } catch (err) {
+      await reloadAssets().catch(() => {});
       setStatusMsg({
         type: 'err',
         text: err instanceof Error ? err.message : 'আপলোড করা যায়নি।',
       });
     } finally {
       setIsUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -469,37 +590,79 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
               </select>
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">নাম</label>
+            {uploadCategory === 'sprite_actor' ? (
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  কোন চরিত্রের স্প্রাইট (ব্যাচ ট্যাগ)
+                </label>
+                <select
+                  value={uploadActorTag}
+                  onChange={(e) =>
+                    setUploadActorTag(
+                      e.target.value as 'auto' | 'farhan' | 'cow' | 'goat' | 'all'
+                    )
+                  }
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+                >
+                  <option value="auto">অটো (ফাইলের নাম থেকে)</option>
+                  <option value="farhan">ফারহান (Farhan)</option>
+                  <option value="cow">গরু (Cow)</option>
+                  <option value="goat">ছাগল (Goat)</option>
+                  <option value="all">সবার জন্য (সাধারণ)</option>
+                </select>
+              </div>
+            ) : (
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">নাম</label>
+                <input
+                  type="text"
+                  value={uploadName}
+                  onChange={(e) => setUploadName(e.target.value)}
+                  placeholder={
+                    isUploadingAudio
+                      ? 'যেমন: ফারহানের মজার গান'
+                      : 'যেমন: গ্রামের বাজার'
+                  }
+                  disabled={uploadFiles.length > 1}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 disabled:bg-slate-50"
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {uploadCategory === 'sprite_actor' && (
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  নাম {uploadFiles.length > 1 ? '(একাধিক ফাইলে ফাইলের নামই ব্যবহার হবে)' : ''}
+                </label>
+                <input
+                  type="text"
+                  value={uploadName}
+                  onChange={(e) => setUploadName(e.target.value)}
+                  placeholder="যেমন: ফারহান নাচছে বা ছাগল লাফাচ্ছে"
+                  disabled={uploadFiles.length > 1}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 disabled:bg-slate-50"
+                />
+              </div>
+            )}
+
+            <div className={uploadCategory === 'sprite_actor' ? '' : 'sm:col-span-2'}>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                স্ক্রিপ্ট ম্যাচিং কীওয়ার্ড (কমা দিয়ে লিখুন)
+              </label>
               <input
                 type="text"
-                value={uploadName}
-                onChange={(e) => setUploadName(e.target.value)}
+                value={uploadKeywords}
+                onChange={(e) => setUploadKeywords(e.target.value)}
                 placeholder={
                   isUploadingAudio
-                    ? 'যেমন: ফারহানের মজার গান'
-                    : 'যেমন: ফারহান নাচছে বা ছাগল লাফাচ্ছে'
+                    ? 'যেমন: গান, ফারহান গান, গরু, ছাগল'
+                    : 'যেমন: নাচ, dance, লাফ, বসা'
                 }
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900"
               />
             </div>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
-              স্ক্রিপ্ট ম্যাচিং কীওয়ার্ড (কমা দিয়ে লিখুন)
-            </label>
-            <input
-              type="text"
-              value={uploadKeywords}
-              onChange={(e) => setUploadKeywords(e.target.value)}
-              placeholder={
-                isUploadingAudio
-                  ? 'যেমন: গান, ফারহান গান, গরু, ছাগল'
-                  : 'যেমন: গরু, ছাগল, ফারহান, cow, goat, farhan'
-              }
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900"
-            />
           </div>
 
           {uploadCategory === 'sprite_actor' && (
@@ -573,27 +736,62 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
                 <ImageIcon className="h-4 w-4" />
               )}
               <span>
-                {uploadFile ? uploadFile.name : 'SVG / PNG / MP3 / WAV ফাইল বেছে নিন'}
+                {uploadFiles.length === 0
+                  ? '১ বা একাধিক SVG / PNG / MP3 বেছে নিন'
+                  : uploadFiles.length === 1
+                    ? uploadFiles[0].name
+                    : `${uploadFiles.length}টি ফাইল নির্বাচিত হয়েছে`}
               </span>
               <input
                 type="file"
+                multiple
                 accept=".svg,.png,.webp,.jpg,.jpeg,.mp3,.wav,.ogg,.m4a,image/*,audio/*"
                 className="hidden"
-                onChange={(e) => handleSelectFile(e.target.files?.[0])}
+                onChange={(e) => handleSelectFiles(e.target.files)}
               />
             </label>
 
             <button
               type="submit"
-              disabled={isUploading || !uploadFile}
+              disabled={isUploading || uploadFiles.length === 0}
               className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <Upload className="h-3.5 w-3.5" />
-              <span>{isUploading ? 'সেইভ হচ্ছে...' : 'লাইব্রেরিতে যোগ করুন'}</span>
+              <span>
+                {isUploading && uploadProgress
+                  ? `সেইভ হচ্ছে (${uploadProgress.done}/${uploadProgress.total})...`
+                  : uploadFiles.length > 1
+                    ? `${uploadFiles.length}টি একসাথে যোগ করুন`
+                    : 'লাইব্রেরিতে যোগ করুন'}
+              </span>
             </button>
           </div>
 
+          {uploadFiles.length > 1 && (
+            <div className="max-h-28 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-2 text-[11px] text-slate-700">
+              <div className="font-semibold text-slate-800 mb-1">
+                নির্বাচিত ফাইল ({uploadFiles.length}টি) — গ্রিড ও অ্যাক্টর অটো শনাক্ত হবে:
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {uploadFiles.slice(0, 30).map((f, idx) => (
+                  <span
+                    key={`${f.name}-${idx}`}
+                    className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono-tabular"
+                  >
+                    {f.name}
+                  </span>
+                ))}
+                {uploadFiles.length > 30 && (
+                  <span className="px-1.5 py-0.5 font-semibold text-slate-500">
+                    +{uploadFiles.length - 30} আরও...
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
           {uploadPreviewUrl &&
+            uploadFiles.length === 1 &&
             (isUploadingAudio ? (
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                 <audio controls src={uploadPreviewUrl} className="w-full" />

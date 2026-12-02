@@ -414,6 +414,7 @@ export interface VideoScript {
   createdAt: string;
   seed: number;
   voiceEngine?: VideoVoiceEngine;
+  engineUsed?: 'ai' | 'local_script';
   storyArc?: VideoStoryArc;
   subtitleStyle?: VideoSubtitleStyle;
   voiceClips?: VideoVoiceClip[];

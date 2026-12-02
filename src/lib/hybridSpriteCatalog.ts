@@ -935,9 +935,14 @@ export function loadImageFromUrl(
     (a) => a.url === url || `/api/assets/file/${a.id}` === url
   );
   const catalogMatch = metaHint || catalogEntry;
-  const isFarhanAsset =
-    url.toLowerCase().includes('farhan') ||
-    Boolean(catalogEntry?.id?.toLowerCase().startsWith('farhan'));
+  const urlLow = url.toLowerCase();
+  const entryIdLow = catalogEntry?.id?.toLowerCase() || '';
+  const isFarhanBuiltinPocketAsset = [
+    'farhan_walk',
+    'farhan_run',
+    'farhan_jump',
+    'farhan_scared_surprised',
+  ].some((id) => entryIdLow === id || urlLow.includes(`${id}.png`));
 
   const finalizeLoaded = async (loaded: HTMLImageElement): Promise<HTMLImageElement> => {
     const ratio = loaded.naturalHeight > 0 ? loaded.naturalWidth / loaded.naturalHeight : 0;
@@ -954,7 +959,7 @@ export function loadImageFromUrl(
     if (isSprite && catalogMatch?.category !== 'background') {
       const cols = Math.max(1, catalogMatch?.cols || (isLikely8x1 ? 8 : 4));
       const rows = Math.max(1, catalogMatch?.rows || (isLikely4x2 ? 2 : 1));
-      return cleanOpaqueSpriteSheetWhiteBg(loaded, cols, rows, isFarhanAsset);
+      return cleanOpaqueSpriteSheetWhiteBg(loaded, cols, rows, isFarhanBuiltinPocketAsset);
     }
     return loaded;
   };
@@ -1092,24 +1097,113 @@ function isActionMatch(text: string, patterns: RegExp): boolean {
   return patterns.test(text);
 }
 
+const GENERIC_ACTOR_PLACEHOLDERS = new Set([
+  'cow',
+  'goat',
+  'farhan',
+  'গরু',
+  'ছাগল',
+  'ফারহান',
+  'boy',
+  'rafu',
+]);
+
+function normalizeQueryText(input: string): string {
+  return String(input || '')
+    .toLowerCase()
+    .replace(/গুরু/g, 'গরু')
+    .replace(/রফু/g, 'ফারহান')
+    .replace(/রাফু/g, 'ফারহান')
+    .replace(/গুতু/g, 'গুঁতো')
+    .replace(/দোড়ানি/g, 'দৌড়ানি');
+}
+
+export function findBestCustomSpriteForActor(
+  actorId: 'farhan' | 'cow' | 'goat',
+  queryText: string
+): HybridAssetItem | undefined {
+  const q = normalizeQueryText(queryText);
+  if (!q.trim()) return undefined;
+  const customSprites = cachedCatalog.filter(
+    (a) => a.category === 'sprite_actor' && a.source !== 'builtin'
+  );
+  if (customSprites.length === 0) return undefined;
+
+  let best: HybridAssetItem | undefined;
+  let bestScore = 0;
+
+  for (const asset of customSprites) {
+    const assetIdentity = normalizeQueryText(
+      `${asset.id} ${asset.name} ${asset.keywords.join(' ')}`
+    );
+    const assetActor = tryResolveActorId(assetIdentity);
+    if (assetActor && assetActor !== actorId) continue;
+
+    let score = 0;
+    const idLow = asset.id.toLowerCase();
+    if (idLow.length >= 3 && q.includes(idLow)) score += 14;
+
+    const actorNames = new Set(['farhan', 'cow', 'goat', 'ফারহান', 'গরু', 'ছাগল', 'boy', 'rafu']);
+    for (const kw of asset.keywords) {
+      const k = normalizeQueryText(kw).trim();
+      if (k.length < 2) continue;
+      if (q.includes(k)) {
+        score += actorNames.has(k) ? 1 : 9;
+      }
+    }
+
+    const nameWords = normalizeQueryText(asset.name)
+      .split(/[\s,_\-।()]+/)
+      .filter((w) => w.length >= 2);
+    for (const w of nameWords) {
+      if (q.includes(w)) {
+        score += actorNames.has(w) ? 1 : 6;
+      }
+    }
+
+    if (score >= 6 && score > bestScore) {
+      bestScore = score;
+      best = asset;
+    }
+  }
+
+  return best;
+}
+
 export function selectActionAwareSpriteId(
   char: Pick<VideoCharacterState, 'id' | 'name' | 'action' | 'expression' | 'speech' | 'spriteAssetId'>,
   sceneContext = ''
 ): string | undefined {
-  const spIdLow = (char.spriteAssetId || '').toLowerCase();
+  const rawSpId = (char.spriteAssetId || '').trim();
+  const spIdLow = rawSpId.toLowerCase();
+
+  // Respect any explicit valid sprite sheet already chosen by script, AI, or user
+  if (rawSpId && !GENERIC_ACTOR_PLACEHOLDERS.has(spIdLow)) {
+    const existing = findAssetByIdOrTheme(rawSpId);
+    if (existing && existing.category === 'sprite_actor') {
+      return existing.id;
+    }
+  }
+
   const actionLow = (char.action || '').toLowerCase();
   const expLow = (char.expression || '').toLowerCase();
   const speechLow = (char.speech || '').toLowerCase();
-  const normalizedCtx = `${actionLow} ${speechLow} ${sceneContext.toLowerCase()}`
-    .replace(/গুতু/g, 'গুঁতো')
-    .replace(/দোড়ানি/g, 'দৌড়ানি');
+  const normalizedCtx = normalizeQueryText(`${actionLow} ${speechLow} ${sceneContext}`);
 
   const actorId =
     tryResolveActorId(spIdLow) ||
     tryResolveActorId(char.name) ||
     tryResolveActorId(char.id);
 
-  // Cow family -> 6 8-frame PNG sheets
+  // Prefer user-uploaded / folder / custom sprites whenever keywords match this beat
+  if (actorId) {
+    const customMatch = findBestCustomSpriteForActor(actorId, normalizedCtx);
+    if (customMatch) {
+      return customMatch.id;
+    }
+  }
+
+  // Cow family -> default sheets
   if (actorId === 'cow') {
     if (
       spIdLow === 'cow_sit_lie_down' ||
@@ -1146,7 +1240,7 @@ export function selectActionAwareSpriteId(
     return 'cow_eating';
   }
 
-  // Goat family -> 7 8-frame PNG sheets
+  // Goat family -> default sheets
   if (actorId === 'goat') {
     if (
       spIdLow === 'goat_sit_lie_down' ||
@@ -1191,7 +1285,7 @@ export function selectActionAwareSpriteId(
     return 'goat_walk';
   }
 
-  // Farhan family -> 4 8-frame PNG sheets
+  // Farhan family -> default sheets
   if (actorId === 'farhan') {
     if (
       spIdLow === 'farhan_jump' ||
@@ -1254,15 +1348,16 @@ export function resolveSpriteAssetForCharacter(
     return undefined;
   }
 
-  // Preserve user-uploaded / AI custom sprites if explicitly assigned
+  // Always honor any explicit sprite sheet ID present in the catalog (built-in or 100+ custom sheets)
   if (char.spriteAssetId) {
+    const rawLow = char.spriteAssetId.trim().toLowerCase();
     const exact = findAssetByIdOrTheme(char.spriteAssetId);
-    if (exact && exact.source !== 'builtin') {
+    if (exact && exact.category === 'sprite_actor' && !GENERIC_ACTOR_PLACEHOLDERS.has(rawLow)) {
       return exact;
     }
   }
 
-  // Prioritize action-aware sheet for Cow, Goat, and Farhan
+  // Next, select action-aware sheet (checking custom uploaded sheets first, then defaults)
   const smartId = selectActionAwareSpriteId(char, sceneContext);
   if (smartId) {
     const smartAsset = findAssetByIdOrTheme(smartId);
@@ -1275,12 +1370,11 @@ export function resolveSpriteAssetForCharacter(
   }
 
   const canonical = resolveCanonicalCharacterId(char.name || char.id);
-  const hay =
+  const hay = normalizeQueryText(
     char.kind === 'sprite_actor'
-      ? `${char.name || ''} ${char.speech || ''} ${sceneContext || ''} ${canonical}`
-          .toLowerCase()
-          .replace(/গুরু/g, 'গরু')
-      : `${char.name || ''} ${canonical}`.toLowerCase().replace(/গুরু/g, 'গরু');
+      ? `${char.name || ''} ${char.action || ''} ${char.speech || ''} ${sceneContext || ''} ${canonical}`
+      : `${char.name || ''} ${canonical}`
+  );
 
   if (!hay.trim()) return undefined;
 
@@ -1290,16 +1384,16 @@ export function resolveSpriteAssetForCharacter(
 
   for (const asset of spriteActors) {
     let score = 0;
-    const nameLower = asset.name.toLowerCase().replace(/গুরু/g, 'গরু');
+    const nameLower = normalizeQueryText(asset.name);
     const idLower = asset.id.toLowerCase();
-    const charNameLow = (char.name || '').toLowerCase().replace(/গুরু/g, 'গরু').trim();
-    const multiFrameBonus = (asset.frameCount || 1) >= 8 ? 3 : 0;
+    const charNameLow = normalizeQueryText(char.name || '').trim();
+    const multiFrameBonus = (asset.frameCount || 1) >= 4 ? 3 : 0;
 
     if (charNameLow && (nameLower.includes(charNameLow) || idLower === charNameLow)) {
       score += 6 + multiFrameBonus;
     }
     for (const kw of asset.keywords) {
-      const k = kw.toLowerCase().replace(/গুরু/g, 'গরু').trim();
+      const k = normalizeQueryText(kw).trim();
       if (k && hay.includes(k)) {
         score += (asset.source === 'builtin' ? 3 : 6) + multiFrameBonus;
       }

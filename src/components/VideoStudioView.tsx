@@ -10,6 +10,7 @@ import {
   Music,
   Pause,
   Play,
+  Plus,
   RefreshCw,
   RotateCcw,
   Save,
@@ -192,9 +193,13 @@ export function VideoStudioView({
 
   // Optional hidden advanced controls (for users who want manual fine-tuning)
   const [showAdvancedEditor, setShowAdvancedEditor] = useState(false);
+  const modeTouchedRef = useRef(false);
 
   const [isGenerating, setIsGenerating] = useState(false);
   const [generationFailed, setGenerationFailed] = useState(false);
+  const [canFallbackLocal, setCanFallbackLocal] = useState(false);
+  const [spriteFilterText, setSpriteFilterText] = useState('');
+  const [showAllSprites, setShowAllSprites] = useState(false);
   const [isSynthesizingVoices, setIsSynthesizingVoices] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [renderPct, setRenderPct] = useState(0);
@@ -221,7 +226,14 @@ export function VideoStudioView({
     const unsubscribe = subscribeAssetImageLoads(() => {
       setAssetLoadTick((t) => t + 1);
     });
-    fetch('/api/health').catch(() => {});
+    fetch('/api/health')
+      .then((r) => r.json())
+      .then((data) => {
+        if (!modeTouchedRef.current && data?.aiConfigured) {
+          setCreationMode('custom_script');
+        }
+      })
+      .catch(() => {});
     preloadThemeBackgrounds().catch(() => {});
     refreshAssetCatalog()
       .then((list) => {
@@ -434,9 +446,21 @@ export function VideoStudioView({
     rafRef.current = requestAnimationFrame(tick);
   };
 
-  const handleGenerateVideo = async () => {
+  const handleGenerateVideo = async (
+    modeOverride?: 'local_script' | 'custom_script' | 'auto'
+  ) => {
+    const activeMode =
+      modeOverride === 'local_script' || modeOverride === 'custom_script' || modeOverride === 'auto'
+        ? modeOverride
+        : creationMode;
+
+    if (modeOverride && activeMode !== creationMode) {
+      modeTouchedRef.current = true;
+      setCreationMode(activeMode);
+    }
+
     if (
-      (creationMode === 'local_script' || creationMode === 'custom_script') &&
+      (activeMode === 'local_script' || activeMode === 'custom_script') &&
       !customScript.trim()
     ) {
       setStatusMsg({
@@ -449,6 +473,7 @@ export function VideoStudioView({
     stopPlayback();
     setIsGenerating(true);
     setGenerationFailed(false);
+    setCanFallbackLocal(false);
     setStatusMsg(null);
     setLastRendered(null);
 
@@ -459,12 +484,12 @@ export function VideoStudioView({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          mode: creationMode,
+          mode: activeMode,
           customScript:
-            creationMode === 'local_script' || creationMode === 'custom_script'
+            activeMode === 'local_script' || activeMode === 'custom_script'
               ? customScript
               : '',
-          customHint: creationMode === 'auto' ? customHint : '',
+          customHint: activeMode === 'auto' ? customHint : '',
           renderStyle: styleChoice,
           aspectRatio,
           dialogueMode: 'bangla',
@@ -476,7 +501,10 @@ export function VideoStudioView({
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'ভিডিও তৈরি করা যায়নি।');
+      if (!res.ok) {
+        setCanFallbackLocal(Boolean(data?.canUseLocalScript) || activeMode !== 'local_script');
+        throw new Error(data.error || 'ভিডিও তৈরি করা যায়নি।');
+      }
 
       const newVideo: VideoItem = {
         ...data,
@@ -490,9 +518,11 @@ export function VideoStudioView({
       setAssetLoadTick((t) => t + 1);
       onCreateVideo(newVideo);
 
+      const engineTag =
+        newVideo.engineUsed === 'ai' ? 'AI ডিরেক্টর' : 'লোকাল স্ক্রিপ্ট ডিরেক্টর';
       setStatusMsg({
         type: 'ok',
-        text: 'স্ক্রিপ্ট বুঝে দৃশ্য সাজানো হয়েছে! এখন লাউড বাংলা ভয়েস ও লিপ-সিংক তৈরি হচ্ছে...',
+        text: `${engineTag} স্ক্রিপ্ট অনুযায়ী দৃশ্য সাজিয়েছে! এখন লাউড বাংলা ভয়েস ও লিপ-সিংক তৈরি হচ্ছে...`,
       });
       await handleSynthesizeVoicesForScript(newVideo, 'auto');
 
@@ -503,7 +533,7 @@ export function VideoStudioView({
           : '';
       setStatusMsg({
         type: 'ok',
-        text: `সবকিছু প্রস্তুত! এখন Play চাপুন অথবা MP4 হিসেবে সেইভ করুন${songNote}।`,
+        text: `সবকিছু প্রস্তুত (${engineTag})! এখন Play চাপুন অথবা MP4 হিসেবে সেইভ করুন${songNote}।`,
       });
     } catch (err) {
       setGenerationFailed(true);
@@ -839,7 +869,10 @@ export function VideoStudioView({
               <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
                 <button
                   type="button"
-                  onClick={() => setCreationMode('local_script')}
+                  onClick={() => {
+                    modeTouchedRef.current = true;
+                    setCreationMode('local_script');
+                  }}
                   className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     creationMode === 'local_script'
                       ? 'bg-white text-slate-900 shadow-sm'
@@ -850,7 +883,10 @@ export function VideoStudioView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setCreationMode('custom_script')}
+                  onClick={() => {
+                    modeTouchedRef.current = true;
+                    setCreationMode('custom_script');
+                  }}
                   className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     creationMode === 'custom_script'
                       ? 'bg-white text-slate-900 shadow-sm'
@@ -861,7 +897,10 @@ export function VideoStudioView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setCreationMode('auto')}
+                  onClick={() => {
+                    modeTouchedRef.current = true;
+                    setCreationMode('auto');
+                  }}
                   className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     creationMode === 'auto'
                       ? 'bg-white text-slate-900 shadow-sm'
@@ -970,15 +1009,15 @@ export function VideoStudioView({
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                   <span>
                     {creationMode === 'local_script'
-                      ? 'লোকাল ডিরেক্টর: ইংরেজি (cow, goat, farhan) বা বাংলা যেকোনো স্ক্রিপ্ট তাৎক্ষণিক কার্টুন বানাবে — কখনোই আটকাবে না'
-                      : 'AI ডিরেক্টর: অজানা দৃশ্য ও সংলাপ Gemini AI দিয়ে সাজাবে (চাপ থাকলে অটো লোকাল ব্যাকআপ চলবে)'}
+                      ? 'লোকাল ডিরেক্টর: ইংরেজি (cow, goat, farhan) বা বাংলা যেকোনো স্ক্রিপ্ট সরাসরি লাইন ধরে দৃশ্য বানাবে — কোনো বাঁধাধরা গল্প ছাড়াই'
+                      : 'AI ডিরেক্টর: আপনার সম্পূর্ণ গল্প ও যুক্ত স্প্রাইট শিট বুঝে Gemini AI প্রতিটি দৃশ্য ও সংলাপ সাজাবে'}
                   </span>
                   {!customScript.trim() && (
                     <button
                       type="button"
                       onClick={() =>
                         setCustomScript(
-                          'ফারহান গান গাইতে গাইতে সবুজ মাঠ দিয়ে হেঁটে যাচ্ছে: আজকের দিনটা দারুণ রে!\nমাঠে একটি গরু আর একটি ছাগল ঘাস খাচ্ছে।\ncow: হাম্বাআআ! আমার ঘাসের ওপর দাঁড়িয়ে গান গাইছিস কেন?\ngoat: মে-এ্যা! ফারহান ভাই, তাড়াতাড়ি পালাও!\nগরু রেগে গুঁতো দিতে ফারহানকে তাড়া দিল, আর ছাগলও পেছন পেছন দৌড়াল!'
+                          'ফারহান বটগাছের নিচে বসে বাঁশি বাজাচ্ছে।\nগরু গান শুনে খুশি হয়ে নাচছে: বাহ দারুণ সুর তো!\nছাগলও লাফিয়ে এসে বলল: মে-এ্যা! আমিও নাচব!'
                         )
                       }
                       className="font-semibold text-slate-700 underline underline-offset-2 hover:text-slate-900 whitespace-nowrap"
@@ -1015,38 +1054,75 @@ export function VideoStudioView({
                   </span>
                 </div>
 
-                {hybridAssets.some((a) => a.category === 'sprite_actor') && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] font-semibold text-slate-500 mr-1">
-                      স্প্রাইট চরিত্র:
-                    </span>
-                    {hybridAssets
-                      .filter((a) => a.category === 'sprite_actor')
-                      .map((a) => {
-                        const shortLabel = a.name.replace(/\s*\(.*?\)\s*/g, '').trim() || a.id;
-                        return (
-                          <button
-                            key={a.id}
-                            type="button"
-                            onClick={() => {
-                              if (creationMode !== 'auto') {
-                                setCustomScript((prev) =>
-                                  prev.trim() ? `${prev.trimEnd()} ${shortLabel}` : shortLabel
-                                );
-                              } else {
-                                setCustomHint((prev) =>
-                                  prev.trim() ? `${prev.trimEnd()} ${shortLabel}` : shortLabel
-                                );
-                              }
-                            }}
-                            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-slate-400 hover:text-slate-900 whitespace-nowrap"
-                          >
-                            {shortLabel}
-                          </button>
-                        );
-                      })}
-                  </div>
-                )}
+                {(() => {
+                  const spriteList = hybridAssets.filter((a) => a.category === 'sprite_actor');
+                  if (spriteList.length === 0) return null;
+                  const q = spriteFilterText.trim().toLowerCase();
+                  const filtered = q
+                    ? spriteList.filter(
+                        (a) =>
+                          a.name.toLowerCase().includes(q) ||
+                          a.id.toLowerCase().includes(q) ||
+                          a.keywords.some((k) => k.toLowerCase().includes(q))
+                      )
+                    : spriteList;
+                  const visibleSprites =
+                    showAllSprites || q ? filtered : filtered.slice(0, 18);
+                  return (
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-slate-500">
+                          স্প্রাইট চরিত্র ({spriteList.length}টি):
+                        </span>
+                        {spriteList.length > 18 && (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={spriteFilterText}
+                              onChange={(e) => setSpriteFilterText(e.target.value)}
+                              placeholder="স্প্রাইট খুঁজুন..."
+                              className="w-32 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] text-slate-800"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowAllSprites((p) => !p)}
+                              className="text-[11px] font-semibold text-slate-700 underline whitespace-nowrap"
+                            >
+                              {showAllSprites
+                                ? 'কম দেখুন'
+                                : `সব দেখুন (${filtered.length})`}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex max-h-32 flex-wrap items-center gap-1.5 overflow-y-auto">
+                        {visibleSprites.map((a) => {
+                          const shortLabel = a.name.replace(/\s*\(.*?\)\s*/g, '').trim() || a.id;
+                          return (
+                            <button
+                              key={a.id}
+                              type="button"
+                              onClick={() => {
+                                if (creationMode !== 'auto') {
+                                  setCustomScript((prev) =>
+                                    prev.trim() ? `${prev.trimEnd()} ${shortLabel}` : shortLabel
+                                  );
+                                } else {
+                                  setCustomHint((prev) =>
+                                    prev.trim() ? `${prev.trimEnd()} ${shortLabel}` : shortLabel
+                                  );
+                                }
+                              }}
+                              className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-slate-400 hover:text-slate-900 whitespace-nowrap"
+                            >
+                              {shortLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {hybridAssets.some((a) => a.category === 'background') && (
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1221,7 +1297,7 @@ export function VideoStudioView({
 
             <button
               type="button"
-              onClick={handleGenerateVideo}
+              onClick={() => void handleGenerateVideo()}
               disabled={isGenerating || isSynthesizingVoices}
               className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-3 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap"
             >
@@ -1249,14 +1325,26 @@ export function VideoStudioView({
               >
                 <span>{statusMsg.text}</span>
                 {statusMsg.type === 'err' && !isGenerating && (
-                  <button
-                    type="button"
-                    onClick={handleGenerateVideo}
-                    className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100 whitespace-nowrap shrink-0"
-                  >
-                    <RefreshCw className="h-3 w-3" />
-                    <span>আবার চেষ্টা করুন</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {canFallbackLocal && customScript.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => void handleGenerateVideo('local_script')}
+                        className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-slate-800 whitespace-nowrap"
+                      >
+                        <Wand2 className="h-3 w-3" />
+                        <span>লোকাল স্ক্রিপ্ট দিয়ে চালান</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleGenerateVideo()}
+                      className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-100 whitespace-nowrap"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      <span>আবার চেষ্টা করুন</span>
+                    </button>
+                  </div>
                 )}
               </div>
             )}
@@ -1319,7 +1407,42 @@ export function VideoStudioView({
                   দরকার হলে সংলাপ বদলান বা নিজের মাইক্রোফোন ভয়েস দিন · Play দিলেই আপডেট হবে
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const lastScene = video.scenes[video.scenes.length - 1];
+                    const nextIndex = video.scenes.length;
+                    const newScene: VideoScene = {
+                      sceneIndex: nextIndex,
+                      durationSec: 4,
+                      theme: lastScene?.theme || 'feild',
+                      backgroundAssetId: lastScene?.backgroundAssetId || lastScene?.theme || 'feild',
+                      camera: 'wide',
+                      sfx: 'pop',
+                      captionTop: `নতুন দৃশ্য ${nextIndex + 1}`,
+                      parallax: 0,
+                      characters: (lastScene?.characters || []).slice(0, 3).map((ch, idx) => ({
+                        ...ch,
+                        speech: '',
+                        keyframes: [
+                          { t: 0, x: idx === 0 ? 0.28 : idx === 1 ? 0.72 : 0.5, y: 0, facing: idx === 1 ? -1 : 1, scale: 1 },
+                          { t: 1, x: idx === 0 ? 0.28 : idx === 1 ? 0.72 : 0.5, y: 0, facing: idx === 1 ? -1 : 1, scale: 1 },
+                        ],
+                      })),
+                    };
+                    const nextScenes = [...video.scenes, newScene];
+                    onUpdateVideo({
+                      ...video,
+                      scenes: nextScenes,
+                      totalDurationSec: Number(nextScenes.reduce((a, b) => a + b.durationSec, 0).toFixed(1)),
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>নতুন দৃশ্য</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => handleSynthesizeVoicesForScript(video)}
@@ -1472,7 +1595,29 @@ export function VideoStudioView({
                           দৃশ্য {sIdx + 1}
                           {sc.captionTop ? ` — ${sc.captionTop}` : ''}
                         </span>
-                        <span className="font-mono-tabular text-slate-500">{sc.durationSec}s</span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono-tabular text-slate-500">{sc.durationSec}s</span>
+                          {video.scenes.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextScenes = video.scenes
+                                  .filter((_, i) => i !== sIdx)
+                                  .map((item, idx) => ({ ...item, sceneIndex: idx }));
+                                onUpdateVideo({
+                                  ...video,
+                                  scenes: nextScenes,
+                                  totalDurationSec: Number(
+                                    nextScenes.reduce((a, b) => a + b.durationSec, 0).toFixed(1)
+                                  ),
+                                });
+                              }}
+                              className="text-[11px] font-semibold text-red-600 hover:underline"
+                            >
+                              মুছুন
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <p className="text-[11px] text-slate-500">
                         ব্যাকগ্রাউন্ড: {bgLabel}
@@ -1481,92 +1626,160 @@ export function VideoStudioView({
                     </div>
 
                     {showAdvancedEditor && (
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                        <select
-                          value={sc.backgroundAssetId || sc.theme}
-                          onChange={(e) => {
-                            const val = e.target.value as VideoTheme;
-                            const next = video.scenes.map((item, i) =>
-                              i === sIdx
-                                ? { ...item, theme: val, backgroundAssetId: val }
-                                : item
-                            );
-                            onUpdateVideo({ ...video, scenes: next });
-                          }}
-                          className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs"
-                        >
-                          {hybridAssets
-                            .filter((a) => a.category === 'background')
-                            .map((a) => (
-                              <option key={a.id} value={a.id}>
-                                {a.name}
+                      <div className="space-y-2 rounded-lg border border-slate-100 bg-slate-50/60 p-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            value={sc.captionTop || ''}
+                            onChange={(e) => {
+                              const next = video.scenes.map((item, i) =>
+                                i === sIdx ? { ...item, captionTop: e.target.value } : item
+                              );
+                              onUpdateVideo({ ...video, scenes: next });
+                            }}
+                            placeholder="দৃশ্যের বর্ণনা / ক্যাপশন..."
+                            className="min-w-[180px] flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900"
+                          />
+                          <div className="flex items-center gap-1">
+                            {(
+                              [
+                                { id: 'farhan', label: 'ফারহান', sp: 'farhan_walk' },
+                                { id: 'cow', label: 'গরু', sp: 'cow_eating' },
+                                { id: 'goat', label: 'ছাগল', sp: 'goat_eating' },
+                              ] as const
+                            ).map((actor) => (
+                              <button
+                                key={actor.id}
+                                type="button"
+                                onClick={() => {
+                                  const nextX =
+                                    sc.characters.length === 0
+                                      ? 0.25
+                                      : sc.characters.length === 1
+                                        ? 0.72
+                                        : 0.5;
+                                  const addedChar = {
+                                    id: actor.id,
+                                    name: actor.label,
+                                    side:
+                                      nextX < 0.4
+                                        ? ('left' as const)
+                                        : nextX > 0.6
+                                          ? ('right' as const)
+                                          : ('center' as const),
+                                    expression: 'happy' as const,
+                                    action: 'idle' as const,
+                                    prop: 'none' as const,
+                                    speech: '',
+                                    kind: 'sprite_actor' as const,
+                                    spriteAssetId: actor.sp,
+                                    keyframes: [
+                                      { t: 0, x: nextX, y: 0, facing: nextX > 0.5 ? (-1 as const) : (1 as const), scale: 1 },
+                                      { t: 1, x: nextX, y: 0, facing: nextX > 0.5 ? (-1 as const) : (1 as const), scale: 1 },
+                                    ],
+                                  };
+                                  const next = video.scenes.map((item, i) =>
+                                    i === sIdx
+                                      ? { ...item, characters: [...item.characters, addedChar] }
+                                      : item
+                                  );
+                                  onUpdateVideo({ ...video, scenes: next });
+                                }}
+                                className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                              >
+                                + {actor.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                          <select
+                            value={sc.backgroundAssetId || sc.theme}
+                            onChange={(e) => {
+                              const val = e.target.value as VideoTheme;
+                              const next = video.scenes.map((item, i) =>
+                                i === sIdx
+                                  ? { ...item, theme: val, backgroundAssetId: val }
+                                  : item
+                              );
+                              onUpdateVideo({ ...video, scenes: next });
+                            }}
+                            className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                          >
+                            {hybridAssets
+                              .filter((a) => a.category === 'background')
+                              .map((a) => (
+                                <option key={a.id} value={a.id}>
+                                  {a.name}
+                                </option>
+                              ))}
+                            {PROCEDURAL_THEME_OPTIONS.filter(
+                              (o) => !hybridAssets.some((a) => a.id === o.value)
+                            ).map((o) => (
+                              <option key={o.value} value={o.value}>
+                                {o.label}
                               </option>
                             ))}
-                          {PROCEDURAL_THEME_OPTIONS.filter(
-                            (o) => !hybridAssets.some((a) => a.id === o.value)
-                          ).map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </select>
+                          </select>
 
-                        <select
-                          value={sc.camera}
-                          onChange={(e) => {
-                            const next = video.scenes.map((item, i) =>
-                              i === sIdx ? { ...item, camera: e.target.value as VideoCamera } : item
-                            );
-                            onUpdateVideo({ ...video, scenes: next });
-                          }}
-                          className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs"
-                        >
-                          {CAMERA_OPTIONS.map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </select>
+                          <select
+                            value={sc.camera}
+                            onChange={(e) => {
+                              const next = video.scenes.map((item, i) =>
+                                i === sIdx ? { ...item, camera: e.target.value as VideoCamera } : item
+                              );
+                              onUpdateVideo({ ...video, scenes: next });
+                            }}
+                            className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                          >
+                            {CAMERA_OPTIONS.map((o) => (
+                              <option key={o.value} value={o.value}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
 
-                        <select
-                          value={sc.sfx}
-                          onChange={(e) => {
-                            const next = video.scenes.map((item, i) =>
-                              i === sIdx ? { ...item, sfx: e.target.value as VideoSfx } : item
-                            );
-                            onUpdateVideo({ ...video, scenes: next });
-                          }}
-                          className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs"
-                        >
-                          {SFX_OPTIONS.map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </select>
+                          <select
+                            value={sc.sfx}
+                            onChange={(e) => {
+                              const next = video.scenes.map((item, i) =>
+                                i === sIdx ? { ...item, sfx: e.target.value as VideoSfx } : item
+                              );
+                              onUpdateVideo({ ...video, scenes: next });
+                            }}
+                            className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                          >
+                            {SFX_OPTIONS.map((o) => (
+                              <option key={o.value} value={o.value}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
 
-                        <input
-                          type="number"
-                          min={2}
-                          max={12}
-                          step={0.5}
-                          value={sc.durationSec}
-                          onChange={(e) => {
-                            const val = Math.max(2, Math.min(12, Number(e.target.value) || 4));
-                            const next = video.scenes.map((item, i) =>
-                              i === sIdx ? { ...item, durationSec: val } : item
-                            );
-                            const nextTotal = Number(
-                              next.reduce((a, b) => a + b.durationSec, 0).toFixed(1)
-                            );
-                            onUpdateVideo({
-                              ...video,
-                              scenes: next,
-                              totalDurationSec: nextTotal,
-                            });
-                          }}
-                          className="rounded-md border border-slate-300 px-2 py-1.5 font-mono-tabular text-xs"
-                        />
+                          <input
+                            type="number"
+                            min={2}
+                            max={12}
+                            step={0.5}
+                            value={sc.durationSec}
+                            onChange={(e) => {
+                              const val = Math.max(2, Math.min(12, Number(e.target.value) || 4));
+                              const next = video.scenes.map((item, i) =>
+                                i === sIdx ? { ...item, durationSec: val } : item
+                              );
+                              const nextTotal = Number(
+                                next.reduce((a, b) => a + b.durationSec, 0).toFixed(1)
+                              );
+                              onUpdateVideo({
+                                ...video,
+                                scenes: next,
+                                totalDurationSec: nextTotal,
+                              });
+                            }}
+                            className="rounded-md border border-slate-300 bg-white px-2 py-1.5 font-mono-tabular text-xs"
+                          />
+                        </div>
                       </div>
                     )}
 
@@ -1696,7 +1909,32 @@ export function VideoStudioView({
                             </div>
 
                             {showAdvancedEditor && (
-                              <div className="space-y-2">
+                              <div className="space-y-2 rounded-md border border-slate-100 bg-slate-50/50 p-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="text-[11px] font-semibold text-slate-500">
+                                    স্প্রাইট ও অবস্থান নিয়ন্ত্রণ
+                                  </span>
+                                  {sc.characters.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const next = video.scenes.map((item, i) =>
+                                          i === sIdx
+                                            ? {
+                                                ...item,
+                                                characters: item.characters.filter((_, j) => j !== cIdx),
+                                              }
+                                            : item
+                                        );
+                                        onUpdateVideo({ ...video, scenes: next });
+                                      }}
+                                      className="text-[11px] font-semibold text-red-600 hover:underline"
+                                    >
+                                      চরিত্র সরান
+                                    </button>
+                                  )}
+                                </div>
+
                                 <div className="grid grid-cols-2 gap-2">
                                   <select
                                     value={ch.kind || 'human_rig'}
@@ -1757,6 +1995,7 @@ export function VideoStudioView({
                                         .filter((a) => a.category === 'sprite_actor')
                                         .map((a) => (
                                           <option key={a.id} value={a.id}>
+                                            {a.source !== 'builtin' ? '[কাস্টম] ' : ''}
                                             {a.name}
                                           </option>
                                         ))}
@@ -1844,6 +2083,113 @@ export function VideoStudioView({
                                     ))}
                                   </select>
                                 </div>
+
+                                {(() => {
+                                  const kfs = ch.keyframes && ch.keyframes.length > 0
+                                    ? ch.keyframes
+                                    : [
+                                        { t: 0, x: ch.side === 'left' ? 0.25 : ch.side === 'right' ? 0.75 : 0.5, y: 0, facing: ch.side === 'right' ? (-1 as const) : (1 as const), scale: 1 },
+                                        { t: 1, x: ch.side === 'left' ? 0.25 : ch.side === 'right' ? 0.75 : 0.5, y: 0, facing: ch.side === 'right' ? (-1 as const) : (1 as const), scale: 1 },
+                                      ];
+                                  const firstKf = kfs[0];
+                                  const lastKf = kfs[kfs.length - 1];
+                                  const updateKfEndpoints = (patch: {
+                                    startX?: number;
+                                    endX?: number;
+                                    y?: number;
+                                    facing?: 1 | -1;
+                                  }) => {
+                                    const sx = patch.startX ?? firstKf.x;
+                                    const ex = patch.endX ?? lastKf.x;
+                                    const ny = patch.y ?? firstKf.y;
+                                    const nf = patch.facing ?? firstKf.facing ?? 1;
+                                    const nextKfs =
+                                      kfs.length >= 2
+                                        ? kfs.map((kf, idx) =>
+                                            idx === 0
+                                              ? { ...kf, x: sx, y: ny, facing: nf }
+                                              : idx === kfs.length - 1
+                                                ? { ...kf, x: ex, y: ny, facing: nf }
+                                                : { ...kf, y: ny, facing: nf }
+                                          )
+                                        : [
+                                            { ...firstKf, t: 0, x: sx, y: ny, facing: nf },
+                                            { ...firstKf, t: 1, x: ex, y: ny, facing: nf },
+                                          ];
+                                    const next = video.scenes.map((item, i) =>
+                                      i === sIdx
+                                        ? {
+                                            ...item,
+                                            characters: item.characters.map((cc, j) =>
+                                              j === cIdx ? { ...cc, keyframes: nextKfs } : cc
+                                            ),
+                                          }
+                                        : item
+                                    );
+                                    onUpdateVideo({ ...video, scenes: next });
+                                  };
+                                  return (
+                                    <div className="grid grid-cols-4 gap-1.5">
+                                      <label className="text-[10px] font-semibold text-slate-600">
+                                        শুরু X
+                                        <input
+                                          type="number"
+                                          min={-0.2}
+                                          max={1.2}
+                                          step={0.05}
+                                          value={Number(firstKf.x.toFixed(2))}
+                                          onChange={(e) =>
+                                            updateKfEndpoints({ startX: Number(e.target.value) || 0 })
+                                          }
+                                          className="mt-0.5 w-full rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono-tabular text-[11px]"
+                                        />
+                                      </label>
+                                      <label className="text-[10px] font-semibold text-slate-600">
+                                        শেষ X
+                                        <input
+                                          type="number"
+                                          min={-0.2}
+                                          max={1.2}
+                                          step={0.05}
+                                          value={Number(lastKf.x.toFixed(2))}
+                                          onChange={(e) =>
+                                            updateKfEndpoints({ endX: Number(e.target.value) || 0 })
+                                          }
+                                          className="mt-0.5 w-full rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono-tabular text-[11px]"
+                                        />
+                                      </label>
+                                      <label className="text-[10px] font-semibold text-slate-600">
+                                        উচ্চতা Y
+                                        <input
+                                          type="number"
+                                          min={-0.35}
+                                          max={0.85}
+                                          step={0.05}
+                                          value={Number(firstKf.y.toFixed(2))}
+                                          onChange={(e) =>
+                                            updateKfEndpoints({ y: Number(e.target.value) || 0 })
+                                          }
+                                          className="mt-0.5 w-full rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono-tabular text-[11px]"
+                                        />
+                                      </label>
+                                      <label className="text-[10px] font-semibold text-slate-600">
+                                        মুখ
+                                        <select
+                                          value={firstKf.facing === -1 ? '-1' : '1'}
+                                          onChange={(e) =>
+                                            updateKfEndpoints({
+                                              facing: e.target.value === '-1' ? -1 : 1,
+                                            })
+                                          }
+                                          className="mt-0.5 w-full rounded border border-slate-300 bg-white px-1 py-0.5 text-[11px]"
+                                        >
+                                          <option value="1">ডানে</option>
+                                          <option value="-1">বামে</option>
+                                        </select>
+                                      </label>
+                                    </div>
+                                  );
+                                })()}
                               </div>
                             )}
 

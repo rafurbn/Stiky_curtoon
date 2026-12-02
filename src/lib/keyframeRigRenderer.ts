@@ -373,7 +373,7 @@ export function drawSpriteSheetActor(
   const vibY = vibAmp > 0.1 ? Math.cos(globalT * 46) * (vibAmp * 0.7) : 0;
 
   const worldX = pose.x * w + vibX;
-  const worldY = Math.min(groundY, groundY - Math.max(0, pose.y) * (h * 0.42)) + vibY;
+  const worldY = groundY - Math.max(-0.35, Math.min(0.85, pose.y)) * (h * 0.42) + vibY;
   const totalScale = baseScale * pose.scale;
 
   const cols = Math.max(1, asset?.cols || 1);
@@ -385,7 +385,7 @@ export function drawSpriteSheetActor(
 
   const spriteIdLow = (asset?.id || char.spriteAssetId || '').toLowerCase();
   const actionStr = String(char.action || '').toLowerCase();
-  const isWalkSheet = spriteIdLow.endsWith('_walk');
+  const isWalkSheet = ['farhan_walk', 'cow_walk', 'goat_walk'].includes(spriteIdLow);
   const isEatingSheet =
     spriteIdLow.includes('eating') || actionStr.includes('eat') || actionStr.includes('graz');
   const isTalkingSheet = spriteIdLow.includes('talking') || spriteIdLow.includes('mooing');

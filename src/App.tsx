@@ -100,11 +100,38 @@ function sanitizeCachedVideo(video: VideoItem): VideoItem {
           tryResolveActorId(ch.spriteAssetId) ||
           tryResolveActorId(ch.name) ||
           resolveCanonicalCharacterId(ch.id || ch.name || 'farhan', 'farhan');
-        const upgradedSprite =
-          selectActionAwareSpriteId(
-            { ...ch, id: actorId, name: getCharacterDisplayName(actorId) },
-            sc.captionTop || ''
-          ) || ch.spriteAssetId;
+        const rawSpId = (ch.spriteAssetId || '').trim();
+        const rawSpLow = rawSpId.toLowerCase();
+        const LEGACY_SPRITE_ALIAS: Record<string, string> = {
+          farhan_running_away: 'farhan_run',
+          rafu_running_away: 'farhan_run',
+          farhan_scared: 'farhan_scared_surprised',
+          rafu_scared: 'farhan_scared_surprised',
+          boy_scared: 'farhan_scared_surprised',
+          cow_mooing: 'cow_talking_mooing',
+          cow_attacking: 'cow_angry',
+        };
+        const GENERIC_PLACEHOLDERS = new Set([
+          '',
+          'farhan',
+          'cow',
+          'goat',
+          'rafu',
+          'hero',
+          'boy',
+          'girl',
+          'ফারহান',
+          'গরু',
+          'ছাগল',
+        ]);
+        const normalizedAlias = LEGACY_SPRITE_ALIAS[rawSpLow] || rawSpId;
+        const shouldAutoSelect = !rawSpId || GENERIC_PLACEHOLDERS.has(rawSpLow);
+        const upgradedSprite = shouldAutoSelect
+          ? selectActionAwareSpriteId(
+              { ...ch, id: actorId, name: getCharacterDisplayName(actorId) },
+              sc.captionTop || ''
+            ) || normalizedAlias
+          : normalizedAlias;
         return {
           ...ch,
           id: actorId,
