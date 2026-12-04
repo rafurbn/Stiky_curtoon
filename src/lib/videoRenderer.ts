@@ -24,6 +24,10 @@ import {
   interpolateCharacterKeyframes,
 } from './keyframeRigRenderer';
 import {
+  getPortraitCharacterScale,
+  shouldRenderSceneCaption,
+} from './videoComposition';
+import {
   BUILTIN_HYBRID_ASSETS,
   findAssetByIdOrTheme,
   getLoadedImageSync,
@@ -1222,6 +1226,21 @@ export function renderVideoFrame(
 
   // Active speaker tracking
   const activeSpeaker = getActiveSpeakerInScene(script, sceneIndex, localT, scene);
+  const activeSpeakerCharacter = activeSpeaker
+    ? scene.characters[activeSpeaker.charIndex]
+    : undefined;
+  const activeSubtitleText = activeSpeaker?.speech
+    ? activeSpeakerCharacter
+      ? `${activeSpeakerCharacter.name}: ${activeSpeaker.speech}`
+      : activeSpeaker.speech
+    : '';
+  const portraitScale = getPortraitCharacterScale(
+    w,
+    h,
+    scene.characters.length,
+    Boolean(scene.splitScreen)
+  );
+  const characterBaseScale = (scene.splitScreen ? 0.9 : 1.05) * portraitScale;
 
   // Render background props (doors, toilet, splat) behind characters in stick mode
   if (isStick) {
@@ -1324,7 +1343,7 @@ export function renderVideoFrame(
           h,
           elapsedSec,
           isLiveAnimating,
-          scene.splitScreen ? 0.9 : 1.05,
+          characterBaseScale,
           lip,
           isSpeaking
         );
@@ -1344,7 +1363,7 @@ export function renderVideoFrame(
         h,
         elapsedSec,
         tNorm,
-        scene.splitScreen ? 0.9 : 1.05,
+        characterBaseScale,
         lip,
         isSpeaking
       );
@@ -1362,7 +1381,7 @@ export function renderVideoFrame(
         elapsedSec,
         lip,
         isStick,
-        scene.splitScreen ? 0.9 : 1.05
+        characterBaseScale
       );
       return;
     }
@@ -1378,7 +1397,7 @@ export function renderVideoFrame(
         localT,
         scene.durationSec,
         lip,
-        scene.splitScreen ? 0.9 : 1.05
+        characterBaseScale
       );
     } else {
       drawColoredCartoonCharacter(
@@ -1429,7 +1448,10 @@ export function renderVideoFrame(
   }
 
   // Scene top label below hook (crisp legible pill for mobile 9:16 viewing)
-  if (scene.captionTop) {
+  if (
+    scene.captionTop &&
+    shouldRenderSceneCaption(scene.captionTop, activeSubtitleText)
+  ) {
     ctx.save();
     ctx.font = '700 21px "Hind Siliguri", "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
@@ -1470,10 +1492,7 @@ export function renderVideoFrame(
   if (activeSpeaker && activeSpeaker.speech) {
     ctx.save();
     const subStyle = script.subtitleStyle || (isStick ? 'meme_clean' : 'reels_bold');
-    const speakingChar = scene.characters[activeSpeaker.charIndex];
-    const lineText = speakingChar
-      ? `${speakingChar.name}: ${activeSpeaker.speech}`
-      : activeSpeaker.speech;
+    const lineText = activeSubtitleText;
 
     ctx.font =
       subStyle === 'meme_clean'

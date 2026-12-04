@@ -19,6 +19,7 @@ import {
   tryResolveActorId,
   type CanonicalActorId,
 } from './src/lib/characterDictionary';
+import { parseActorAssetManifest } from './src/lib/actorAssetManifest';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,6 +35,7 @@ const CUSTOM_ASSETS_INDEX = path.join(CUSTOM_ASSETS_DIR, 'index.json');
 const PUBLIC_ASSETS_ROOT = path.resolve(__dirname, 'public', 'assets');
 const PUBLIC_BACKGROUNDS_DIR = path.resolve(__dirname, 'public', 'assets', 'backgrounds');
 const PUBLIC_ACTORS_DIR = path.resolve(__dirname, 'public', 'assets', 'actors');
+const PUBLIC_ACTOR_ASSET_MANIFEST = path.join(PUBLIC_ACTORS_DIR, 'manifest.json');
 const PUBLIC_AUDIO_SONGS_DIR = path.resolve(__dirname, 'public', 'assets', 'audio', 'songs');
 const PUBLIC_AUDIO_BGM_DIR = path.resolve(__dirname, 'public', 'assets', 'audio', 'bgm');
 const PUBLIC_AUDIO_SFX_DIR = path.resolve(__dirname, 'public', 'assets', 'audio', 'sfx');
@@ -313,6 +315,26 @@ interface HybridAssetMeta {
   fps?: number;
   chromaKey?: 'auto' | 'green' | 'white' | 'none';
   createdAt?: string;
+}
+
+async function readActorAssetManifest() {
+  let raw: string;
+  try {
+    raw = await fs.readFile(PUBLIC_ACTOR_ASSET_MANIFEST, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw err;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(
+      `Could not parse ${PUBLIC_ACTOR_ASSET_MANIFEST}: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
+  return parseActorAssetManifest(parsed);
 }
 
 const BUILTIN_ASSET_DEFS: HybridAssetMeta[] = [
@@ -760,6 +782,7 @@ async function getAllHybridAssets(): Promise<HybridAssetMeta[]> {
     folderBgm,
     folderSfx,
     customAssets,
+    actorManifest,
   ] = await Promise.all([
     scanFolderAssets(PUBLIC_BACKGROUNDS_DIR, 'background', '/assets/backgrounds', builtinIds),
     scanFolderAssets(PUBLIC_ACTORS_DIR, 'sprite_actor', '/assets/actors', builtinIds),
@@ -768,11 +791,66 @@ async function getAllHybridAssets(): Promise<HybridAssetMeta[]> {
     scanAudioFolderAssets(PUBLIC_AUDIO_BGM_DIR, 'audio_bgm', '/assets/audio/bgm'),
     scanAudioFolderAssets(PUBLIC_AUDIO_SFX_DIR, 'audio_sfx', '/assets/audio/sfx'),
     readCustomAssetsIndex(),
+    readActorAssetManifest(),
   ]);
+
+  const discoveredActorsByFile = new Map(
+    folderActors.map((asset) => [
+      decodeURIComponent(asset.url.slice(asset.url.lastIndexOf('/') + 1)),
+      asset,
+    ])
+  );
+  const discoveredActorIdOwners = new Map(
+    folderActors.map((asset) => [
+      asset.id.toLowerCase(),
+      decodeURIComponent(asset.url.slice(asset.url.lastIndexOf('/') + 1)),
+    ])
+  );
+  const normalizedBuiltinIds = new Set(
+    Array.from(builtinIds, (id) => id.toLowerCase())
+  );
+  const manifestIds = new Set<string>();
+  const manifestActors = actorManifest.map((entry) => {
+    const asset = discoveredActorsByFile.get(entry.fileName);
+    if (!asset) {
+      throw new Error(
+        `Actor asset manifest references missing file: ${entry.fileName}`
+      );
+    }
+    const idKey = entry.id.toLowerCase();
+    const existingOwner = discoveredActorIdOwners.get(idKey);
+    if (
+      normalizedBuiltinIds.has(idKey) ||
+      manifestIds.has(idKey) ||
+      (existingOwner !== undefined && existingOwner !== entry.fileName)
+    ) {
+      throw new Error(`Actor asset manifest has a conflicting id: ${entry.id}`);
+    }
+    manifestIds.add(idKey);
+    return {
+      ...asset,
+      id: entry.id,
+      name: entry.name,
+      keywords: Array.from(new Set([...asset.keywords, ...entry.keywords])),
+      cols: entry.cols,
+      rows: entry.rows,
+      frameCount: entry.frameCount,
+      fps: entry.fps,
+    };
+  });
+  const manifestFileNames = new Set(actorManifest.map((entry) => entry.fileName));
+  const resolvedFolderActors = [
+    ...manifestActors,
+    ...folderActors.filter((asset) => {
+      const fileName = decodeURIComponent(asset.url.slice(asset.url.lastIndexOf('/') + 1));
+      return !manifestFileNames.has(fileName);
+    }),
+  ];
+
   const byId = new Map<string, HybridAssetMeta>();
   for (const a of existingBuiltins) byId.set(a.id, a);
   for (const a of folderBgs) byId.set(a.id, a);
-  for (const a of folderActors) byId.set(a.id, a);
+  for (const a of resolvedFolderActors) byId.set(a.id, a);
   for (const a of folderRootActors) if (!byId.has(a.id)) byId.set(a.id, a);
   for (const a of folderSongs) byId.set(a.id, a);
   for (const a of folderBgm) byId.set(a.id, a);
@@ -2556,7 +2634,7 @@ app.post('/api/generate-video', async (req, res) => {
         const parallaxDir = beatHasRightToLeft ? -0.45 : maxSceneTravel >= 0.16 ? 0.45 : 0;
         const captionText =
           parsedLine.hasSpeakerPrefix && parsedLine.speakerId
-            ? `${getCharacterDisplayName(parsedLine.speakerId)}: ${parsedLine.spokenText}`.slice(0, 72)
+            ? ''
             : normalizeScriptActors(rawBeat).slice(0, 72);
 
         const baseDur = Math.max(
@@ -2572,7 +2650,7 @@ app.post('/api/generate-video', async (req, res) => {
           parallax: parallaxDir,
           camera: beatCamera,
           sfx: beatSfx,
-          captionTop: captionText,
+          captionTop: captionText || undefined,
           effects: beatEffects,
           sfxCues: [{ t: 0.1, sfx: beatSfx }],
           characters: beatChars,
@@ -3333,13 +3411,20 @@ Output JSON with:
                   ? 1
                   : -1
                 : null;
+            let lastValidFacing: 1 | -1 = expectedFacing ?? 1;
             nextCh.keyframes = kfs.map((kf) => {
               const rawY = Number(kf.y);
               const safeY = Number.isFinite(rawY) ? Math.max(-0.35, Math.min(0.85, rawY)) : 0;
+              const rawFacing = Number(kf.facing);
+              const facing: 1 | -1 =
+                rawFacing === 1 || rawFacing === -1
+                  ? rawFacing
+                  : lastValidFacing;
+              lastValidFacing = facing;
               return {
                 ...kf,
                 y: safeY,
-                ...(expectedFacing !== null ? { facing: expectedFacing } : {}),
+                facing,
               };
             });
           }
@@ -3849,7 +3934,7 @@ app.post('/api/video/synthesize-voices', async (req, res) => {
       }
 
       if (sceneCursor > sc.durationSec) {
-        sc.durationSec = Number(Math.min(12.0, sceneCursor + 0.3).toFixed(1));
+        sc.durationSec = Number((sceneCursor + 0.3).toFixed(1));
       }
     }
 

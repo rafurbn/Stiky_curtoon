@@ -11,6 +11,7 @@
     "start": "tsx server.ts",
     "build": "vite build",
     "preview": "vite preview",
+    "test": "tsx --test tests/actorAssetManifest.test.ts",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"
   },
