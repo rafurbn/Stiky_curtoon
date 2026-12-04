@@ -103,13 +103,23 @@ function sanitizeCachedVideo(video: VideoItem): VideoItem {
         const rawSpId = (ch.spriteAssetId || '').trim();
         const rawSpLow = rawSpId.toLowerCase();
         const LEGACY_SPRITE_ALIAS: Record<string, string> = {
-          farhan_running_away: 'farhan_run',
-          rafu_running_away: 'farhan_run',
-          farhan_scared: 'farhan_scared_surprised',
-          rafu_scared: 'farhan_scared_surprised',
-          boy_scared: 'farhan_scared_surprised',
-          cow_mooing: 'cow_talking_mooing',
-          cow_attacking: 'cow_angry',
+          farhan_running_away: 'farhan_run_clip',
+          rafu_running_away: 'farhan_run_clip',
+          farhan_run: 'farhan_run_clip',
+          farhan_scared: 'farhan_walk_clip',
+          rafu_scared: 'farhan_walk_clip',
+          boy_scared: 'farhan_walk_clip',
+          farhan_scared_surprised: 'farhan_walk_clip',
+          farhan_jump: 'farhan_run_clip',
+          farhan_walk: 'farhan_walk_clip',
+          cow_eating: 'cow_walk_video',
+          cow_walk: 'cow_walk_video',
+          cow_sit_lie_down: 'cow_walk_video',
+          cow_mooing: 'cow_walk_video',
+          cow_talking_mooing: 'cow_walk_video',
+          cow_angry: 'cow_charge_video',
+          cow_run: 'cow_charge_video',
+          cow_attacking: 'cow_charge_video',
         };
         const GENERIC_PLACEHOLDERS = new Set([
           '',
@@ -136,8 +146,8 @@ function sanitizeCachedVideo(video: VideoItem): VideoItem {
           ...ch,
           id: actorId,
           name: getCharacterDisplayName(actorId),
-          kind: 'sprite_actor',
-          spriteAssetId: upgradedSprite,
+          kind: upgradedSprite ? 'sprite_actor' : 'human_rig',
+          ...(upgradedSprite ? { spriteAssetId: upgradedSprite } : {}),
           speech: normalizeScriptActors(ch.speech || ''),
         };
       }),

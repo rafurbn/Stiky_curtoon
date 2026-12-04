@@ -116,26 +116,27 @@ async function analyzeAudioDataUrl(
       let smoothed = 0;
 
       for (let f = 0; f < frameCount; f++) {
-        const norm = Math.min(1, rawRms[f] / Math.max(0.06, peakRms * 0.85));
-        // Fast attack, slightly slower release for natural jaw motion
-        const alpha = norm > smoothed ? 0.65 : 0.42;
+        const linearNorm = Math.min(1, rawRms[f] / Math.max(0.035, peakRms * 0.56));
+        const norm = Math.pow(linearNorm, 0.78);
+        // Fast attack, responsive release for crisp cartoon syllable articulation
+        const alpha = norm > smoothed ? 0.74 : 0.48;
         smoothed = smoothed * (1 - alpha) + norm * alpha;
 
         const zcr = rawZcr[f];
         let viseme: MouthViseme = 'closed';
         let width = 1.0;
 
-        if (smoothed < 0.08) {
+        if (smoothed < 0.055) {
           viseme = 'closed';
           width = 0.95;
-        } else if (smoothed > 0.72) {
+        } else if (smoothed > 0.68) {
           viseme = 'wide_shout';
           width = 1.15;
-        } else if (zcr < 0.085 && smoothed > 0.36) {
+        } else if (zcr < 0.085 && smoothed > 0.32) {
           // Low-frequency vowel resonance -> O/U rounded shout shape
           viseme = 'round_o';
           width = 0.74;
-        } else if (zcr > 0.19 && smoothed < 0.45) {
+        } else if (zcr > 0.19 && smoothed < 0.44) {
           // High-frequency sibilant/consonant -> narrow teeth/lip shape
           viseme = 'consonant';
           width = 1.12;
@@ -145,7 +146,7 @@ async function analyzeAudioDataUrl(
         }
 
         samples.push({
-          openness: smoothed < 0.08 ? 0 : Math.min(1, smoothed),
+          openness: smoothed < 0.055 ? 0 : Math.min(1, smoothed),
           width,
           viseme,
         });

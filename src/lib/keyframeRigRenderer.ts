@@ -368,7 +368,9 @@ export function drawSpriteSheetActor(
   h: number,
   globalT: number,
   tNorm: number,
-  baseScale = 1
+  baseScale = 1,
+  lip?: LipSyncSample,
+  isSpeakerActive = false
 ) {
   const dir = pose.facing;
   const vibAmp = pose.vibrate * 5.5;
@@ -393,6 +395,7 @@ export function drawSpriteSheetActor(
     spriteIdLow.includes('eating') || actionStr.includes('eat') || actionStr.includes('graz');
   const isTalkingSheet = spriteIdLow.includes('talking') || spriteIdLow.includes('mooing');
   const isAngrySheet = spriteIdLow.includes('angry');
+  const isScaredSheet = spriteIdLow.includes('scared');
   const isSitSheet = spriteIdLow.includes('sit_lie_down');
 
   const isChargeOrAttack =
@@ -415,13 +418,17 @@ export function drawSpriteSheetActor(
     Math.abs(pose.leftLeg.hip) > 12;
   const actuallyMoving = pose.isMoving || actionIndicatesMotion;
 
+  const activeLip: LipSyncSample = lip ?? { openness: 0, width: 1, viseme: 'closed' };
   const isSpeaking =
-    (char.speech || '').trim().length > 0 ||
-    actionStr.includes('talk') ||
-    actionStr.includes('bleat') ||
-    actionStr.includes('moo') ||
-    actionStr.includes('কথা') ||
-    actionStr.includes('ডাক');
+    lip !== undefined
+      ? isSpeakerActive
+      : (char.speech || '').trim().length > 0 ||
+        actionStr.includes('talk') ||
+        actionStr.includes('bleat') ||
+        actionStr.includes('moo') ||
+        actionStr.includes('কথা') ||
+        actionStr.includes('ডাক');
+  const lipOpen = isSpeaking ? activeLip.openness : 0;
 
   // Pick expressive, grounded frames tailored to each 8-frame PNG sheet & state
   let frameIdx = 0;
@@ -437,7 +444,6 @@ export function drawSpriteSheetActor(
         const lungeCycle = [3, 5, 6, 7];
         frameIdx = lungeCycle[Math.floor(globalT * 8.5) % lungeCycle.length];
       } else if (spriteIdLow.startsWith('cow_angry') && frameCount >= 8) {
-        // Stationary cow anger: glare -> horn steam -> paw dust -> double nose snort -> paw -> lower horns
         const cowAngryCycle = [0, 1, 2, 4, 2, 3];
         frameIdx = cowAngryCycle[Math.floor(globalT * 6) % cowAngryCycle.length];
       } else if (frameCount >= 6) {
@@ -445,12 +451,39 @@ export function drawSpriteSheetActor(
       } else {
         frameIdx = Math.floor(globalT * 6) % frameCount;
       }
+    } else if (isScaredSheet && frameCount >= 8 && !actuallyMoving) {
+      if (lipOpen > 0.07) {
+        if (activeLip.viseme === 'wide_shout' || lipOpen >= 0.62) {
+          frameIdx = 6;
+        } else if (lipOpen >= 0.34) {
+          const midScared = [1, 2, 3];
+          frameIdx = midScared[Math.floor(globalT * 7) % midScared.length];
+        } else {
+          const lightScared = [0, 4, 5];
+          frameIdx = lightScared[Math.floor(globalT * 7) % lightScared.length];
+        }
+      } else {
+        frameIdx = Math.floor(globalT * 2.2) % 2 === 0 ? 7 : 0;
+      }
     } else if (isWalkSheet && !actuallyMoving) {
       // Stationary conversation / idle: stand calmly planted instead of walking on a treadmill
       frameIdx = spriteIdLow.startsWith('farhan_walk') && frameCount >= 3 ? 2 : 0;
     } else if (isTalkingSheet && !actuallyMoving) {
-      // Talking sheet only animates mouth/head expressions while speaking; calm stance while listening
-      frameIdx = isSpeaking ? Math.floor(globalT * 5.2) % frameCount : 0;
+      // Drive goat_talking 4x2 frames directly from audio lip openness & visemes
+      if (lipOpen > 0.07 && frameCount >= 8) {
+        if (activeLip.viseme === 'wide_shout' || lipOpen >= 0.65) {
+          frameIdx = 2 + (Math.floor(globalT * 7) % 2); // frames 2 & 3 (wide open bleat/talk)
+        } else if (activeLip.viseme === 'mid_vowel' || lipOpen >= 0.34) {
+          frameIdx = Math.floor(globalT * 8) % 2 === 0 ? 1 : 5; // frames 1 & 5 (medium open)
+        } else {
+          frameIdx = Math.floor(globalT * 8) % 2 === 0 ? 1 : 4; // frames 1 & 4 (slight consonant open)
+        }
+      } else if (lipOpen > 0.07) {
+        frameIdx = Math.floor(globalT * 6) % frameCount;
+      } else {
+        // Calm listening stance: closed mouth frame 0 with subtle natural blink to frame 6
+        frameIdx = frameCount >= 7 && Math.floor(globalT * 3.2) % 11 === 10 ? 6 : 0;
+      }
     } else {
       const activeFps =
         isRunOrFlee || isChargeOrAttack
@@ -478,8 +511,8 @@ export function drawSpriteSheetActor(
     }
   } else if (typeof pose.spriteFrame === 'number' && Number.isFinite(pose.spriteFrame)) {
     frameIdx = Math.abs(Math.floor(pose.spriteFrame)) % frameCount;
-  } else if (isSpeaking && frameCount >= 2) {
-    frameIdx = Math.floor(globalT * 5) % Math.min(2, frameCount);
+  } else if (lipOpen > 0.07 && frameCount >= 2) {
+    frameIdx = Math.floor(globalT * 6) % Math.min(2, frameCount);
   } else {
     frameIdx = Math.floor(globalT * Math.min(2.8, fps)) % Math.min(2, frameCount);
   }
@@ -492,15 +525,16 @@ export function drawSpriteSheetActor(
 
   let drawW = 240 * totalScale;
   let drawH = 208 * totalScale;
+  const charKey = `${char.id || ''} ${char.name || ''} ${asset?.id || ''}`.toLowerCase();
+  const isGoatActor = charKey.includes('goat') || charKey.includes('ছাগল');
+  const isCowActor = charKey.includes('cow') || charKey.includes('গরু');
+  const isFarhanActor = charKey.includes('farhan') || charKey.includes('ফারহান');
+
   if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
     const cellW = frameRect ? frameRect.sw : img.naturalWidth / cols;
     const cellH = frameRect ? frameRect.sh : img.naturalHeight / rows;
     if (cellW > 0 && cellH > 0) {
       const aspect = cellW / cellH;
-      const charKey = `${char.id || ''} ${char.name || ''} ${asset?.id || ''}`.toLowerCase();
-      const isGoatActor = charKey.includes('goat') || charKey.includes('ছাগল');
-      const isCowActor = charKey.includes('cow') || charKey.includes('গরু');
-      const isFarhanActor = charKey.includes('farhan') || charKey.includes('ফারহান');
       const baseTargetH = isGoatActor
         ? 195
         : isCowActor
@@ -559,13 +593,17 @@ export function drawSpriteSheetActor(
   );
   ctx.fill();
 
-  // Only bounce single-frame / 4-frame legacy sheets; 8-frame PNG sheets already bake foot contact into frames
   const walkBounce =
     actuallyMoving && !isMultiFrameSheet && !isEatingSheet
       ? Math.abs(Math.sin(globalT * 10)) * 5
       : 0;
+  const talkBounce =
+    !actuallyMoving && lipOpen > 0.1 ? lipOpen * 2.2 * totalScale : 0;
 
-  ctx.translate(worldX, worldY + footSeatPx - drawH * (footBottomRatio - 0.5) - walkBounce);
+  ctx.translate(
+    worldX,
+    worldY + footSeatPx - drawH * (footBottomRatio - 0.5) - walkBounce - talkBounce
+  );
   ctx.rotate((pose.rotationDeg * Math.PI) / 180);
   ctx.scale(dir, 1);
 
@@ -585,6 +623,31 @@ export function drawSpriteSheetActor(
       drawW,
       drawH
     );
+
+    // If speaking on a non-talking sheet (e.g. goat_walk, goat_run, goat_angry), draw crisp lip-sync mouth on snout
+    if (lipOpen > 0.09 && !isTalkingSheet && !isScaredSheet && !isEatingSheet && !isSitSheet) {
+      const mx = isGoatActor ? drawW * 0.365 : isCowActor ? drawW * 0.34 : drawW * 0.04;
+      const my = isGoatActor ? -drawH * 0.215 : isCowActor ? -drawH * 0.16 : -drawH * 0.31;
+      const mouthW = Math.max(5.5, drawW * 0.036);
+      const mouthMaxH = Math.max(6.5, drawH * 0.045);
+
+      ctx.save();
+      ctx.fillStyle = isGoatActor ? '#D8A776' : isCowActor ? '#F3A7A1' : '#C5835F';
+      ctx.beginPath();
+      ctx.ellipse(
+        mx,
+        my + 1,
+        mouthW * 1.15,
+        Math.max(4, lipOpen * mouthMaxH * 0.72),
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+      ctx.restore();
+
+      drawAnimatedMouth(ctx, mx, my, activeLip, pose.expression, mouthW, mouthMaxH);
+    }
   } else {
     // Clean labeled fallback badge while image finishes loading
     ctx.fillStyle = '#FFFFFF';
@@ -615,7 +678,9 @@ export function drawVideoActor(
   h: number,
   globalT: number,
   isAnimating: boolean,
-  baseScale = 1
+  baseScale = 1,
+  lip?: LipSyncSample,
+  isSpeakerActive = false
 ) {
   const dir = pose.facing;
   const vibAmp = pose.vibrate * 5.5;
@@ -637,16 +702,17 @@ export function drawVideoActor(
 
   const frame = getProcessedVideoActorFrame(asset, globalT, shouldPlayLoop, isAnimating);
 
+  const charKey = `${char.id || ''} ${char.name || ''} ${asset.id || ''}`.toLowerCase();
+  const isGoatActor = charKey.includes('goat') || charKey.includes('ছাগল');
+  const isCowActor = charKey.includes('cow') || charKey.includes('গরু');
+  const isFarhanActor = charKey.includes('farhan') || charKey.includes('ফারহান');
+
   let drawW = 220 * totalScale;
   let drawH = 228 * totalScale;
   let bottomRatio = 0.94;
   let flipFactor = 1;
   if (frame && frame.sw > 0 && frame.sh > 0) {
     const aspect = frame.sw / frame.sh;
-    const charKey = `${char.id || ''} ${char.name || ''} ${asset.id || ''}`.toLowerCase();
-    const isGoatActor = charKey.includes('goat') || charKey.includes('ছাগল');
-    const isCowActor = charKey.includes('cow') || charKey.includes('গরু');
-    const isFarhanActor = charKey.includes('farhan') || charKey.includes('ফারহান');
     const baseTargetH = isGoatActor ? 195 : isCowActor ? 235 : isFarhanActor ? 228 : 235;
     const targetH = baseTargetH * totalScale;
     const minW = aspect < 0.7 ? 78 * totalScale : 140 * totalScale;
@@ -655,6 +721,10 @@ export function drawVideoActor(
     bottomRatio = frame.bottomRatio;
     flipFactor = frame.defaultFacing;
   }
+
+  const activeLip: LipSyncSample = lip ?? { openness: 0, width: 1, viseme: 'closed' };
+  const speakingNow = isSpeakerActive && activeLip.openness > 0.065;
+  const talkBounce = speakingNow && !actuallyMoving ? activeLip.openness * 2.6 * totalScale : 0;
 
   const footSeatPx = 7 * totalScale;
 
@@ -672,7 +742,10 @@ export function drawVideoActor(
   );
   ctx.fill();
 
-  ctx.translate(worldX, worldY + footSeatPx - drawH * (bottomRatio - 0.5));
+  ctx.translate(
+    worldX,
+    worldY + footSeatPx - drawH * (bottomRatio - 0.5) - talkBounce
+  );
   ctx.rotate((pose.rotationDeg * Math.PI) / 180);
   ctx.scale(dir * flipFactor, 1);
 
@@ -688,6 +761,55 @@ export function drawVideoActor(
       drawW,
       drawH
     );
+
+    if (speakingNow) {
+      const mxNorm =
+        frame.mouthXNorm ?? (isCowActor ? 0.24 : isGoatActor ? 0.82 : 0.515);
+      const myNorm =
+        frame.mouthYNorm ?? (isCowActor ? 0.33 : isGoatActor ? 0.29 : 0.191);
+      const mx = (mxNorm - 0.5) * drawW;
+      const my = (myNorm - 0.5) * drawH;
+      const mouthW = isCowActor
+        ? Math.max(7, drawW * 0.048)
+        : isGoatActor
+          ? Math.max(6, drawW * 0.042)
+          : Math.max(6, drawW * 0.072);
+      const mouthMaxOpen = isCowActor
+        ? Math.max(7, drawH * 0.052)
+        : isGoatActor
+          ? Math.max(6, drawH * 0.044)
+          : Math.max(6, drawH * 0.036);
+
+      // Soft skin/muzzle base beneath opening mouth so static smile does not bleed through
+      if (activeLip.openness > 0.1) {
+        ctx.save();
+        ctx.fillStyle =
+          frame.mouthBgColor ||
+          (isCowActor ? '#F3A7A1' : isGoatActor ? '#D8A776' : '#C5835F');
+        ctx.beginPath();
+        ctx.ellipse(
+          mx,
+          my + 1.2,
+          mouthW * 1.18,
+          Math.max(4, activeLip.openness * mouthMaxOpen * 0.78),
+          0,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+        ctx.restore();
+      }
+
+      drawAnimatedMouth(
+        ctx,
+        mx,
+        my,
+        activeLip,
+        pose.expression,
+        mouthW,
+        mouthMaxOpen
+      );
+    }
   } else {
     ctx.fillStyle = '#FFFFFF';
     ctx.strokeStyle = '#1E293B';

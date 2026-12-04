@@ -5,6 +5,7 @@ import type {
   VideoScript,
 } from '../types/comic';
 import {
+  type CanonicalActorId,
   resolveCanonicalCharacterId,
   tryResolveActorId,
 } from './characterDictionary';
@@ -83,84 +84,34 @@ export const BUILTIN_HYBRID_ASSETS: HybridAssetItem[] = [
     source: 'builtin',
     url: '/assets/backgrounds/tea_stall_day.svg',
   },
-  // === COW (গরু) 8-Frame PNG Sprite Sheets ===
+  // === COW (গরু) Live Video Clips ===
   {
-    id: 'cow_eating',
-    name: 'গরু ঘাস খাচ্ছে (৮-ফ্রেম PNG)',
-    keywords: ['গরু', 'গুরু', 'গাভী', 'ঘাস', 'খাচ্ছে', 'চরে', 'শান্ত গরু', 'cow', 'cow eating', 'grazing', 'eat', 'idle'],
+    id: 'cow_walk_video',
+    name: 'cow walk video',
+    keywords: ['cow', 'walk', 'video', 'গরু', 'হাঁট', 'হাঁটছে', 'হেঁটে', 'কথা', 'talk', 'idle'],
     category: 'sprite_actor',
-    format: 'png_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/cow_eating.png',
-    cols: 4,
-    rows: 2,
-    frameCount: 8,
-    fps: 4,
+    format: 'mp4',
+    source: 'folder',
+    url: '/assets/actors/cow_walk_video.mp4',
+    cols: 1,
+    rows: 1,
+    frameCount: 1,
+    fps: 24,
+    chromaKey: 'auto',
   },
   {
-    id: 'cow_walk',
-    name: 'গরু হাঁটছে (৮-ফ্রেম PNG)',
-    keywords: ['গরু হাঁটা', 'গরু আসছে', 'গরু', 'গুরু', 'cow', 'cow walk', 'walk', 'walking'],
+    id: 'cow_charge_video',
+    name: 'cow charge video',
+    keywords: ['cow', 'charge', 'video', 'গরু', 'গুঁতো', 'তেড়ে', 'তাড়া', 'দৌড়ানি', 'আক্রমণ', 'রাগ', 'দৌড়', 'run', 'chase', 'attack', 'angry'],
     category: 'sprite_actor',
-    format: 'png_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/cow_walk.png',
-    cols: 4,
-    rows: 2,
-    frameCount: 8,
-    fps: 8,
-  },
-  {
-    id: 'cow_talking_mooing',
-    name: 'গরু ডাকছে / কথা বলছে (৮-ফ্রেম PNG)',
-    keywords: ['গরু ডাকছে', 'হাম্বা', 'হাম্বাআ', 'গরু কথা', 'ডাক', 'গরু', 'গুরু', 'cow', 'cow mooing', 'moo', 'talk', 'speaking'],
-    category: 'sprite_actor',
-    format: 'png_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/cow_talking_mooing.png',
-    cols: 4,
-    rows: 2,
-    frameCount: 8,
-    fps: 8,
-  },
-  {
-    id: 'cow_angry',
-    name: 'গরু রেগে গেছে (৮-ফ্রেম PNG)',
-    keywords: ['রাগান্বিত গরু', 'গরু রাগ', 'গুঁতো', 'তেড়ে', 'গরু', 'cow', 'cow angry', 'angry', 'mad'],
-    category: 'sprite_actor',
-    format: 'png_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/cow_angry.png',
-    cols: 4,
-    rows: 2,
-    frameCount: 8,
-    fps: 7,
-  },
-  {
-    id: 'cow_run',
-    name: 'গরু দৌড়াচ্ছে / তাড়া করছে (৮-ফ্রেম PNG)',
-    keywords: ['গরু দৌড়', 'গরু তাড়া', 'গরু আক্রমণ', 'দৌড়ানি', 'তাড়া', 'গরু', 'cow', 'cow run', 'run', 'chase', 'attack'],
-    category: 'sprite_actor',
-    format: 'png_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/cow_run.png',
-    cols: 4,
-    rows: 2,
-    frameCount: 8,
-    fps: 10,
-  },
-  {
-    id: 'cow_sit_lie_down',
-    name: 'গরু বসে / শুয়ে আছে (৮-ফ্রেম PNG)',
-    keywords: ['গরু বসা', 'গরু শুয়ে', 'বিশ্রাম', 'ঘুম', 'গরু', 'cow', 'cow sit', 'sit', 'lie', 'rest', 'sleep'],
-    category: 'sprite_actor',
-    format: 'png_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/cow_sit_lie_down.png',
-    cols: 4,
-    rows: 2,
-    frameCount: 8,
-    fps: 6,
+    format: 'mp4',
+    source: 'folder',
+    url: '/assets/actors/cow_charge_video.mp4',
+    cols: 1,
+    rows: 1,
+    frameCount: 1,
+    fps: 24,
+    chromaKey: 'auto',
   },
   // === GOAT (ছাগল) 8-Frame PNG Sprite Sheets ===
   {
@@ -254,58 +205,34 @@ export const BUILTIN_HYBRID_ASSETS: HybridAssetItem[] = [
     frameCount: 8,
     fps: 6,
   },
-  // === FARHAN (ফারহান) 8-Frame (8x1) PNG Sprite Sheets ===
+  // === FARHAN (ফারহান) Live Video Clips ===
   {
-    id: 'farhan_walk',
-    name: 'ফারহান হাঁটছে ও কথা বলছে (৮-ফ্রেম 8×1 PNG)',
-    keywords: ['ফারহান', 'ফারহান ভাই', 'ছেলে', 'হাঁটা', 'কথা', 'গান', 'farhan', 'farhan walk', 'walk', 'talk', 'boy'],
+    id: 'farhan_walk_clip',
+    name: 'farhan walk clip',
+    keywords: ['farhan', 'walk', 'clip', 'ফারহান', 'হাঁট', 'হাঁটছে', 'হেঁটে', 'কথা', 'talk', 'idle'],
     category: 'sprite_actor',
-    format: 'png_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/farhan_walk.png',
-    cols: 8,
+    format: 'mp4',
+    source: 'folder',
+    url: '/assets/actors/farhan_walk_clip.mp4',
+    cols: 1,
     rows: 1,
-    frameCount: 8,
-    fps: 8,
+    frameCount: 1,
+    fps: 24,
+    chromaKey: 'auto',
   },
   {
-    id: 'farhan_run',
-    name: 'ফারহান দৌড়াচ্ছে / পালাচ্ছে (৮-ফ্রেম 8×1 PNG)',
-    keywords: ['ফারহান দৌড়', 'ফারহান পালাচ্ছে', 'পালা', 'দৌড়ে', 'ভাগ', 'ফারহান', 'farhan', 'farhan run', 'run', 'flee', 'escape'],
+    id: 'farhan_run_clip',
+    name: 'farhan run clip',
+    keywords: ['farhan', 'run', 'clip', 'ফারহান', 'দৌড়', 'দৌড়াচ্ছে', 'পালা', 'ভাগ', 'তাড়া', 'flee', 'escape'],
     category: 'sprite_actor',
-    format: 'png_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/farhan_run.png',
-    cols: 8,
+    format: 'mp4',
+    source: 'folder',
+    url: '/assets/actors/farhan_run_clip.mp4',
+    cols: 1,
     rows: 1,
-    frameCount: 8,
-    fps: 10,
-  },
-  {
-    id: 'farhan_jump',
-    name: 'ফারহান লাফ দিচ্ছে / পড়ে যাচ্ছে (৮-ফ্রেম 8×1 PNG)',
-    keywords: ['ফারহান লাফ', 'পড়ে', 'লাফ', 'ফারহান', 'farhan', 'farhan jump', 'jump', 'fall', 'trip'],
-    category: 'sprite_actor',
-    format: 'png_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/farhan_jump.png',
-    cols: 8,
-    rows: 1,
-    frameCount: 8,
-    fps: 9,
-  },
-  {
-    id: 'farhan_scared_surprised',
-    name: 'ফারহান ভয় / অবাক হয়েছে (৮-ফ্রেম 8×1 PNG)',
-    keywords: ['ভয়', 'চমকে', 'অবাক', 'আতঙ্ক', 'কান্না', 'ফারহান ভয়', 'ফারহান', 'farhan', 'farhan scared', 'scared', 'surprised', 'shocked'],
-    category: 'sprite_actor',
-    format: 'png_spritesheet',
-    source: 'builtin',
-    url: '/assets/actors/farhan_scared_surprised.png',
-    cols: 8,
-    rows: 1,
-    frameCount: 8,
-    fps: 8,
+    frameCount: 1,
+    fps: 24,
+    chromaKey: 'auto',
   },
 ];
 
@@ -489,7 +416,9 @@ export function getClientCustomAssetSummaries(): Array<{
 
 export function setCachedAssetCatalog(items: HybridAssetItem[]) {
   const byId = new Map<string, HybridAssetItem>();
-  for (const b of BUILTIN_HYBRID_ASSETS) byId.set(b.id, b);
+  if (items.length === 0) {
+    for (const b of BUILTIN_HYBRID_ASSETS) byId.set(b.id, b);
+  }
   for (const item of items) byId.set(item.id, item);
   cachedCatalog = Array.from(byId.values());
 }
@@ -510,7 +439,9 @@ export async function refreshAssetCatalog(): Promise<HybridAssetItem[]> {
 
   const vaultRecords = await loadCustomAssetsFromVault().catch(() => []);
   const byId = new Map<string, HybridAssetItem>();
-  for (const b of BUILTIN_HYBRID_ASSETS) byId.set(b.id, b);
+  if (serverAssets.length === 0) {
+    for (const b of BUILTIN_HYBRID_ASSETS) byId.set(b.id, b);
+  }
 
   // Register IndexedDB backups first (in case Render free disk slept/reset)
   for (const rec of vaultRecords) {
@@ -524,7 +455,7 @@ export async function refreshAssetCatalog(): Promise<HybridAssetItem[]> {
     });
   }
 
-  // Merge server assets (preferring server URL if available, while keeping vault dataUrl fallback)
+  // Merge live server assets (preferring server URL if available, while keeping vault dataUrl fallback)
   for (const sa of serverAssets) {
     if (!sa?.id) continue;
     const vaultBackup = fallbackDataUrlByAssetUrl.get(sa.id);
@@ -540,26 +471,44 @@ export async function refreshAssetCatalog(): Promise<HybridAssetItem[]> {
 
 export function findAssetByIdOrTheme(idOrTheme?: string): HybridAssetItem | undefined {
   if (!idOrTheme) return undefined;
-  let normalized = idOrTheme.trim().toLowerCase();
-  const aliasMap: Record<string, string> = {
-    boy_scared: 'farhan_scared_surprised',
-    rafu_scared: 'farhan_scared_surprised',
-    farhan_scared: 'farhan_scared_surprised',
-    rafu_walk_talk: 'farhan_walk',
-    farhan_walk_talk: 'farhan_walk',
-    rafu_running_away: 'farhan_run',
-    farhan_running_away: 'farhan_run',
-    cow: 'cow_eating',
-    cow_grass_eating: 'cow_eating',
-    cow_mooing: 'cow_talking_mooing',
-    cow_attacking: 'cow_run',
-    goat: 'goat_walk',
-    field: 'feild',
+  const normalized = idOrTheme.trim().toLowerCase();
+  const exact = cachedCatalog.find((a) => a.id.toLowerCase() === normalized);
+  if (exact) return exact;
+
+  const aliasCandidates: Record<string, string[]> = {
+    boy_scared: ['farhan_scared_surprised', 'farhan_walk_clip', 'farhan_run_clip'],
+    rafu_scared: ['farhan_scared_surprised', 'farhan_walk_clip', 'farhan_run_clip'],
+    farhan_scared: ['farhan_scared_surprised', 'farhan_walk_clip', 'farhan_run_clip'],
+    farhan_scared_surprised: ['farhan_walk_clip', 'farhan_run_clip', 'farhan_walk'],
+    farhan_jump: ['farhan_run_clip', 'farhan_walk_clip', 'farhan_walk'],
+    rafu_walk_talk: ['farhan_walk', 'farhan_walk_clip'],
+    farhan_walk_talk: ['farhan_walk', 'farhan_walk_clip'],
+    farhan_walk: ['farhan_walk_clip', 'farhan_run_clip'],
+    rafu_running_away: ['farhan_run', 'farhan_run_clip'],
+    farhan_running_away: ['farhan_run', 'farhan_run_clip'],
+    farhan_run: ['farhan_run_clip', 'farhan_walk_clip'],
+    cow: ['cow_eating', 'cow_walk_video', 'cow_charge_video'],
+    cow_grass_eating: ['cow_eating', 'cow_walk_video'],
+    cow_eating: ['cow_walk_video', 'cow_charge_video'],
+    cow_walk: ['cow_walk_video', 'cow_charge_video'],
+    cow_sit_lie_down: ['cow_walk_video', 'cow_charge_video'],
+    cow_mooing: ['cow_talking_mooing', 'cow_walk_video'],
+    cow_talking_mooing: ['cow_walk_video', 'cow_charge_video'],
+    cow_angry: ['cow_charge_video', 'cow_walk_video'],
+    cow_run: ['cow_charge_video', 'cow_walk_video'],
+    cow_attacking: ['cow_run', 'cow_charge_video'],
+    goat: ['goat_walk', 'goat_eating', 'goat_talking'],
+    field: ['feild', 'field_meadow'],
   };
-  if (aliasMap[normalized]) {
-    normalized = aliasMap[normalized];
+
+  const candidates = aliasCandidates[normalized];
+  if (candidates) {
+    for (const c of candidates) {
+      const hit = cachedCatalog.find((a) => a.id.toLowerCase() === c.toLowerCase());
+      if (hit) return hit;
+    }
   }
-  return cachedCatalog.find((a) => a.id.toLowerCase() === normalized);
+  return undefined;
 }
 
 function hashKey(str: string): string {
@@ -1218,28 +1167,48 @@ export function selectActionAwareSpriteId(
     }
   }
 
-  // Cow family -> default sheets
+  const pickExistingSpriteId = (
+    preferredIds: string[],
+    targetActor: CanonicalActorId
+  ): string | undefined => {
+    for (const id of preferredIds) {
+      const hit = findAssetByIdOrTheme(id);
+      if (hit && hit.category === 'sprite_actor') return hit.id;
+    }
+    const actorPool = cachedCatalog.filter((a) => {
+      if (a.category !== 'sprite_actor') return false;
+      const ident = `${a.id} ${a.name} ${a.keywords.join(' ')}`.toLowerCase();
+      return tryResolveActorId(ident) === targetActor;
+    });
+    if (actorPool.length === 0) return undefined;
+    return (
+      actorPool.find((a) => /(walk|eat|talk|idle|sit)/i.test(a.id))?.id || actorPool[0].id
+    );
+  };
+
+  // Cow family -> prefer live existing assets
   if (actorId === 'cow') {
     if (
       spIdLow === 'cow_sit_lie_down' ||
       /(sit|lie|rest|sleep|বসা|বসে|শুয়ে|বিশ্রাম|ঘুম)/.test(actionLow)
     ) {
-      return 'cow_sit_lie_down';
+      return pickExistingSpriteId(['cow_sit_lie_down', 'cow_eating', 'cow_walk_video', 'cow_walk'], 'cow');
     }
     if (
       spIdLow === 'cow_run' ||
       spIdLow === 'cow_attacking' ||
-      /(run|flee|chase|attack|dour|দৌড়|তাড়া|দৌড়ানি)/.test(actionLow) ||
-      /(তাড়া|দৌড়ানি|দৌড়|তেড়ে|আক্রমণ|ধাক্কা|\brun(?:ning)?\b|\bchas(?:e|ing)\b)/.test(normalizedCtx)
+      spIdLow === 'cow_charge_video' ||
+      /(run|flee|chase|attack|charge|dour|দৌড়|তাড়া|দৌড়ানি)/.test(actionLow) ||
+      /(তাড়া|দৌড়ানি|দৌড়|তেড়ে|আক্রমণ|ধাক্কা|\brun(?:ning)?\b|\bchas(?:e|ing)\b|\bcharg)/.test(normalizedCtx)
     ) {
-      return 'cow_run';
+      return pickExistingSpriteId(['cow_run', 'cow_charge_video', 'cow_angry', 'cow_walk_video', 'cow_walk'], 'cow');
     }
     if (
       spIdLow === 'cow_angry' ||
       /(angry|mad|butt|charge|গুতো|গুঁতো|রাগ|রেগে)/.test(normalizedCtx) ||
       expLow === 'angry'
     ) {
-      return 'cow_angry';
+      return pickExistingSpriteId(['cow_angry', 'cow_charge_video', 'cow_run', 'cow_walk_video', 'cow_walk'], 'cow');
     }
     if (
       spIdLow === 'cow_talking_mooing' ||
@@ -1247,69 +1216,70 @@ export function selectActionAwareSpriteId(
       /(moo|talk|speak|হাম্বা|ডাক|কথা)/.test(normalizedCtx) ||
       speechLow.trim().length > 0
     ) {
-      return 'cow_talking_mooing';
+      return pickExistingSpriteId(['cow_talking_mooing', 'cow_walk_video', 'cow_walk', 'cow_eating'], 'cow');
     }
-    if (spIdLow === 'cow_walk' || /(walk|হাঁট)/.test(actionLow)) {
-      return 'cow_walk';
+    if (spIdLow === 'cow_walk' || spIdLow === 'cow_walk_video' || /(walk|হাঁট)/.test(actionLow)) {
+      return pickExistingSpriteId(['cow_walk', 'cow_walk_video', 'cow_eating'], 'cow');
     }
-    return 'cow_eating';
+    return pickExistingSpriteId(['cow_eating', 'cow_walk_video', 'cow_walk'], 'cow');
   }
 
-  // Goat family -> default sheets
+  // Goat family -> live existing sheets
   if (actorId === 'goat') {
     if (
       spIdLow === 'goat_sit_lie_down' ||
       /(sit|lie|rest|sleep|বসা|বসে|শুয়ে|বিশ্রাম|ঘুম)/.test(actionLow)
     ) {
-      return 'goat_sit_lie_down';
+      return pickExistingSpriteId(['goat_sit_lie_down', 'goat_eating', 'goat_walk'], 'goat');
     }
     if (
       spIdLow === 'goat_run' ||
       /(run|flee|escape|chase|দৌড়|পালা|ভাগ|তাড়া)/.test(actionLow) ||
       /(দৌড়|পালা|ভাগ|তাড়া|\brun(?:ning)?\b|\bflee(?:ing)?\b|\bchas(?:e|ing)\b)/.test(normalizedCtx)
     ) {
-      return 'goat_run';
+      return pickExistingSpriteId(['goat_run', 'goat_angry', 'goat_walk'], 'goat');
     }
     if (
       spIdLow === 'goat_scared' ||
       ['shocked', 'crying', 'exhausted'].includes(expLow) ||
       /(scared|shocked|afraid|fear|panick|ভয়|আতঙ্ক|চমক|বাঁচাও)/.test(normalizedCtx)
     ) {
-      return 'goat_scared';
+      return pickExistingSpriteId(['goat_scared', 'goat_talking', 'goat_walk'], 'goat');
     }
     if (
       spIdLow === 'goat_angry' ||
       expLow === 'angry' ||
       /(angry|mad|butt|গুতো|গুঁতো|রাগ|রেগে)/.test(normalizedCtx)
     ) {
-      return 'goat_angry';
+      return pickExistingSpriteId(['goat_angry', 'goat_run', 'goat_walk'], 'goat');
     }
     if (
       spIdLow === 'goat_talking' ||
       /(talk|speak|bleat|মে-এ্যা|ডাক|কথা)/.test(normalizedCtx) ||
       speechLow.trim().length > 0
     ) {
-      return 'goat_talking';
+      return pickExistingSpriteId(['goat_talking', 'goat_walk', 'goat_eating'], 'goat');
     }
     if (
       spIdLow === 'goat_eating' ||
       /(eat|graz|ঘাস|খাচ্ছে)/.test(normalizedCtx)
     ) {
-      return 'goat_eating';
+      return pickExistingSpriteId(['goat_eating', 'goat_walk'], 'goat');
     }
-    return 'goat_walk';
+    return pickExistingSpriteId(['goat_walk', 'goat_eating', 'goat_talking'], 'goat');
   }
 
-  // Farhan family -> default sheets
+  // Farhan family -> prefer live existing assets
   if (actorId === 'farhan') {
     if (
       spIdLow === 'farhan_jump' ||
       /(jump|fall|trip|লাফ|পড়ে)/.test(normalizedCtx)
     ) {
-      return 'farhan_jump';
+      return pickExistingSpriteId(['farhan_jump', 'farhan_run_clip', 'farhan_walk_clip', 'farhan_walk'], 'farhan');
     }
     if (
       spIdLow === 'farhan_run' ||
+      spIdLow === 'farhan_run_clip' ||
       spIdLow === 'farhan_running_away' ||
       spIdLow === 'rafu_running_away' ||
       isActionMatch(
@@ -1317,7 +1287,7 @@ export function selectActionAwareSpriteId(
         /(run|flee|escape|chase|দৌড়|পালা|ভাগ)/
       )
     ) {
-      return 'farhan_run';
+      return pickExistingSpriteId(['farhan_run', 'farhan_run_clip', 'farhan_walk_clip', 'farhan_walk'], 'farhan');
     }
     if (
       spIdLow === 'farhan_scared_surprised' ||
@@ -1330,9 +1300,9 @@ export function selectActionAwareSpriteId(
         /(scared|surprised|shocked|afraid|fear|panick|scream|cry|ভয়|অবাক|আতঙ্ক|চমক|কান্না|ওরে|বাঁচাও)/
       )
     ) {
-      return 'farhan_scared_surprised';
+      return pickExistingSpriteId(['farhan_scared_surprised', 'farhan_walk_clip', 'farhan_run_clip', 'farhan_walk'], 'farhan');
     }
-    return 'farhan_walk';
+    return pickExistingSpriteId(['farhan_walk', 'farhan_walk_clip', 'farhan_run_clip'], 'farhan');
   }
 
   return undefined;
@@ -1445,6 +1415,9 @@ interface VideoKeyScratchState {
   sh: number;
   bottomRatio: number;
   defaultFacing: 1 | -1;
+  mouthXNorm: number;
+  mouthYNorm: number;
+  mouthBgColor: string;
   ready: boolean;
 }
 
@@ -1555,7 +1528,17 @@ function measureTightContentBox(
   data: Uint8ClampedArray,
   w: number,
   h: number
-): { sx: number; sy: number; sw: number; sh: number; bottomRatio: number; defaultFacing: 1 | -1 } {
+): {
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
+  bottomRatio: number;
+  defaultFacing: 1 | -1;
+  mouthXNorm: number;
+  mouthYNorm: number;
+  mouthBgColor: string;
+} {
   let minX = w;
   let maxX = -1;
   let minY = h;
@@ -1582,7 +1565,17 @@ function measureTightContentBox(
   }
 
   if (maxX <= minX || maxY <= minY) {
-    return { sx: 0, sy: 0, sw: w, sh: h, bottomRatio: 0.94, defaultFacing: 1 };
+    return {
+      sx: 0,
+      sy: 0,
+      sw: w,
+      sh: h,
+      bottomRatio: 0.94,
+      defaultFacing: 1,
+      mouthXNorm: 0.52,
+      mouthYNorm: 0.19,
+      mouthBgColor: '#C5835F',
+    };
   }
 
   const pad = 4;
@@ -1594,17 +1587,28 @@ function measureTightContentBox(
   const sh = Math.max(16, ey - sy);
   const bottomRatio = Math.max(0.7, Math.min(0.99, (maxY + 1 - sy) / sh));
 
-  // For wide quadruped sprites (cow/goat), detect head side so left-facing clips flip properly
+  // For wide quadruped sprites (cow/goat), detect head & muzzle coordinates for accurate facing + lip-sync
   let defaultFacing: 1 | -1 = 1;
+  let mouthXNorm = 0.52;
+  let mouthYNorm = 0.191;
+  let mouthBgColor = '#C5835F';
   const aspect = sw / Math.max(1, sh);
+
   if (aspect >= 0.72) {
     let pinkX = 0;
     let pinkN = 0;
+    let pinkMinX = w;
+    let pinkMaxX = 0;
+    let pinkMinY = h;
+    let pinkMaxY = 0;
+    let pinkR = 0;
+    let pinkG = 0;
+    let pinkB = 0;
     let topX = 0;
     let topN = 0;
     let allX = 0;
     let allN = 0;
-    const pinkCutY = minY + Math.floor((maxY - minY + 1) * 0.72);
+    const pinkCutY = minY + Math.floor((maxY - minY + 1) * 0.62);
     const topCutY = minY + Math.floor((maxY - minY + 1) * 0.42);
     for (let y = minY; y <= maxY; y++) {
       const rowOff = y * w;
@@ -1624,20 +1628,86 @@ function measureTightContentBox(
           if (r > 180 && r - g > 30 && r - b > 30) {
             pinkX += x;
             pinkN++;
+            pinkR += r;
+            pinkG += g;
+            pinkB += b;
+            if (x < pinkMinX) pinkMinX = x;
+            if (x > pinkMaxX) pinkMaxX = x;
+            if (y < pinkMinY) pinkMinY = y;
+            if (y > pinkMaxY) pinkMaxY = y;
           }
         }
       }
     }
-    if (pinkN >= 40) {
+    if (pinkN >= 35) {
       const pinkRel = (pinkX / pinkN - sx) / sw;
-      if (pinkRel < 0.44) defaultFacing = -1;
+      if (pinkRel < 0.45) defaultFacing = -1;
+      const mX =
+        defaultFacing === -1
+          ? pinkMinX + (pinkMaxX - pinkMinX) * 0.44
+          : pinkMinX + (pinkMaxX - pinkMinX) * 0.56;
+      const mY = pinkMaxY - Math.max(2, (pinkMaxY - pinkMinY) * 0.18);
+      mouthXNorm = Math.max(0.08, Math.min(0.92, (mX - sx) / sw));
+      mouthYNorm = Math.max(0.12, Math.min(0.65, (mY - sy) / sh));
+      mouthBgColor = `rgb(${Math.round(pinkR / pinkN)}, ${Math.round(pinkG / pinkN)}, ${Math.round(pinkB / pinkN)})`;
     } else if (topN > 40 && allN > 80) {
       const offsetRatio = (topX / topN - allX / allN) / sw;
       if (offsetRatio < -0.05) defaultFacing = -1;
+      mouthXNorm = defaultFacing === -1 ? 0.2 : 0.8;
+      mouthYNorm = 0.29;
+      mouthBgColor = '#D7A777';
+    }
+  } else {
+    // Tall biped actor (e.g. Farhan): track upper head centroid & sample facial skin tone
+    let hairSumX = 0;
+    let hairN = 0;
+    let skinR = 0;
+    let skinG = 0;
+    let skinB = 0;
+    let skinN = 0;
+    const hairMaxY = minY + Math.floor((maxY - minY + 1) * 0.1);
+    const faceMinY = minY + Math.floor((maxY - minY + 1) * 0.14);
+    const faceMaxY = minY + Math.floor((maxY - minY + 1) * 0.22);
+    for (let y = minY; y <= faceMaxY; y++) {
+      const rowOff = y * w;
+      for (let x = minX; x <= maxX; x++) {
+        const i = (rowOff + x) * 4;
+        if (data[i + 3] < 120) continue;
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        if (y <= hairMaxY && r < 55 && g < 55 && b < 55) {
+          hairSumX += x;
+          hairN++;
+        }
+        if (y >= faceMinY && y <= faceMaxY && r > 120 && r < 225 && r > g && g > b) {
+          skinR += r;
+          skinG += g;
+          skinB += b;
+          skinN++;
+        }
+      }
+    }
+    if (hairN >= 25) {
+      mouthXNorm = Math.max(0.32, Math.min(0.68, (hairSumX / hairN - sx) / sw + 0.01));
+    }
+    mouthYNorm = 0.191;
+    if (skinN >= 20) {
+      mouthBgColor = `rgb(${Math.round(skinR / skinN)}, ${Math.round(skinG / skinN)}, ${Math.round(skinB / skinN)})`;
     }
   }
 
-  return { sx, sy, sw, sh, bottomRatio, defaultFacing };
+  return {
+    sx,
+    sy,
+    sw,
+    sh,
+    bottomRatio,
+    defaultFacing,
+    mouthXNorm,
+    mouthYNorm,
+    mouthBgColor,
+  };
 }
 
 function detectBorderChromaMode(
@@ -1832,6 +1902,9 @@ export interface ProcessedVideoActorFrame {
   sh: number;
   bottomRatio: number;
   defaultFacing: 1 | -1;
+  mouthXNorm?: number;
+  mouthYNorm?: number;
+  mouthBgColor?: string;
 }
 
 export function getProcessedVideoActorFrame(
@@ -1926,6 +1999,9 @@ export function getProcessedVideoActorFrame(
       sh: ch,
       bottomRatio: 0.94,
       defaultFacing: 1,
+      mouthXNorm: 0.52,
+      mouthYNorm: 0.191,
+      mouthBgColor: '#C5835F',
       ready: false,
     };
     videoKeyStateMap.set(vid, scratch);
@@ -1950,6 +2026,9 @@ export function getProcessedVideoActorFrame(
       sh: scratch.sh,
       bottomRatio: scratch.bottomRatio,
       defaultFacing: scratch.defaultFacing,
+      mouthXNorm: scratch.mouthXNorm,
+      mouthYNorm: scratch.mouthYNorm,
+      mouthBgColor: scratch.mouthBgColor,
     };
   }
 
@@ -1983,6 +2062,9 @@ export function getProcessedVideoActorFrame(
     scratch.sh = box.sh;
     scratch.bottomRatio = box.bottomRatio;
     scratch.defaultFacing = box.defaultFacing;
+    scratch.mouthXNorm = box.mouthXNorm;
+    scratch.mouthYNorm = box.mouthYNorm;
+    scratch.mouthBgColor = box.mouthBgColor;
     scratch.lastTime = vid.currentTime;
     scratch.lastMode = mode;
     scratch.ready = true;
@@ -1997,6 +2079,9 @@ export function getProcessedVideoActorFrame(
       sh: scratch.sh,
       bottomRatio: scratch.bottomRatio,
       defaultFacing: scratch.defaultFacing,
+      mouthXNorm: scratch.mouthXNorm,
+      mouthYNorm: scratch.mouthYNorm,
+      mouthBgColor: scratch.mouthBgColor,
     };
   } catch {
     return {

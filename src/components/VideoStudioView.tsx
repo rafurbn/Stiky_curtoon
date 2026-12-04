@@ -227,14 +227,6 @@ export function VideoStudioView({
     const unsubscribe = subscribeAssetImageLoads(() => {
       setAssetLoadTick((t) => t + 1);
     });
-    fetch('/api/health')
-      .then((r) => r.json())
-      .then((data) => {
-        if (!modeTouchedRef.current && data?.aiConfigured) {
-          setCreationMode('custom_script');
-        }
-      })
-      .catch(() => {});
     preloadThemeBackgrounds().catch(() => {});
     refreshAssetCatalog()
       .then((list) => {
@@ -467,7 +459,7 @@ export function VideoStudioView({
     ) {
       setStatusMsg({
         type: 'err',
-        text: 'অনুগ্রহ করে আপনার গল্প বা সংলাপটি নিচের বক্সে লিখুন, অথবা "AI অটো গল্প" বেছে নিন।',
+        text: 'অনুগ্রহ করে আপনার গল্প বা সংলাপটি নিচের বক্সে লিখুন, অথবা "অটো গল্প" বেছে নিন।',
       });
       return;
     }
@@ -881,7 +873,7 @@ export function VideoStudioView({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  লোকাল স্ক্রিপ্ট (৫০৩-মুক্ত)
+                  ডিরেক্ট স্ক্রিপ্ট (AI ছাড়া)
                 </button>
                 <button
                   type="button"
@@ -895,7 +887,7 @@ export function VideoStudioView({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  AI স্ক্রিপ্ট
+                  AI স্ক্রিপ্ট (ঐচ্ছিক)
                 </button>
                 <button
                   type="button"
@@ -909,7 +901,7 @@ export function VideoStudioView({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  AI অটো গল্প
+                  অটো গল্প (AI/লোকাল)
                 </button>
               </div>
 
@@ -1011,8 +1003,8 @@ export function VideoStudioView({
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                   <span>
                     {creationMode === 'local_script'
-                      ? 'লোকাল ডিরেক্টর: ইংরেজি (cow, goat, farhan) বা বাংলা যেকোনো স্ক্রিপ্ট সরাসরি লাইন ধরে দৃশ্য বানাবে — কোনো বাঁধাধরা গল্প ছাড়াই'
-                      : 'AI ডিরেক্টর: আপনার সম্পূর্ণ গল্প ও যুক্ত স্প্রাইট শিট বুঝে Gemini AI প্রতিটি দৃশ্য ও সংলাপ সাজাবে'}
+                      ? 'ডিরেক্ট স্ক্রিপ্ট: কোনো AI ছাড়াই আপনার প্রতিটি লাইন ধরে অ্যাসেট লাইব্রেরির ভিডিও/স্প্রাইট দিয়ে তাৎক্ষণিক দৃশ্য বানাবে'
+                      : 'AI স্ক্রিপ্ট (ঐচ্ছিক): Gemini চালু থাকলে AI দিয়ে সাজাবে, না থাকলে স্বয়ংক্রিয়ভাবে লোকাল ডিরেক্টরে ভিডিও বানাবে'}
                   </span>
                   {!customScript.trim() && (
                     <button
@@ -1310,10 +1302,10 @@ export function VideoStudioView({
                   : isSynthesizingVoices
                     ? 'লাউড বাংলা ডাবিং ও লিপ-সিংক তৈরি হচ্ছে...'
                     : creationMode === 'local_script'
-                      ? 'লোকাল স্ক্রিপ্ট থেকে তাৎক্ষণিক ভিডিও বানান'
+                      ? 'স্ক্রিপ্ট থেকে সরাসরি ভিডিও বানান (AI ছাড়া)'
                       : creationMode === 'custom_script'
-                        ? 'AI দিয়ে স্ক্রিপ্ট থেকে ভিডিও বানান'
-                        : 'AI দিয়ে সম্পূর্ণ নতুন ভিডিও বানান'}
+                        ? 'AI / লোকাল স্ক্রিপ্ট থেকে ভিডিও বানান'
+                        : 'অটো গল্প থেকে ভিডিও বানান'}
               </span>
             </button>
 
@@ -1645,9 +1637,9 @@ export function VideoStudioView({
                           <div className="flex items-center gap-1">
                             {(
                               [
-                                { id: 'farhan', label: 'ফারহান', sp: 'farhan_walk' },
-                                { id: 'cow', label: 'গরু', sp: 'cow_eating' },
-                                { id: 'goat', label: 'ছাগল', sp: 'goat_eating' },
+                                { id: 'farhan', label: 'ফারহান', match: /farhan|ফারহান/i },
+                                { id: 'cow', label: 'গরু', match: /cow|গরু/i },
+                                { id: 'goat', label: 'ছাগল', match: /goat|ছাগল/i },
                               ] as const
                             ).map((actor) => (
                               <button
@@ -1660,6 +1652,14 @@ export function VideoStudioView({
                                       : sc.characters.length === 1
                                         ? 0.72
                                         : 0.5;
+                                  const actorPool = hybridAssets.filter(
+                                    (a) =>
+                                      a.category === 'sprite_actor' &&
+                                      actor.match.test(`${a.id} ${a.name} ${a.keywords.join(' ')}`)
+                                  );
+                                  const pickedAsset =
+                                    actorPool.find((a) => /(walk|eat|talk|idle)/i.test(a.id)) ||
+                                    actorPool[0];
                                   const addedChar = {
                                     id: actor.id,
                                     name: actor.label,
@@ -1673,8 +1673,8 @@ export function VideoStudioView({
                                     action: 'idle' as const,
                                     prop: 'none' as const,
                                     speech: '',
-                                    kind: 'sprite_actor' as const,
-                                    spriteAssetId: actor.sp,
+                                    kind: pickedAsset ? ('sprite_actor' as const) : ('human_rig' as const),
+                                    ...(pickedAsset ? { spriteAssetId: pickedAsset.id } : {}),
                                     keyframes: [
                                       { t: 0, x: nextX, y: 0, facing: nextX > 0.5 ? (-1 as const) : (1 as const), scale: 1 },
                                       { t: 1, x: nextX, y: 0, facing: nextX > 0.5 ? (-1 as const) : (1 as const), scale: 1 },

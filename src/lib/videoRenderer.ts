@@ -1292,10 +1292,7 @@ export function renderVideoFrame(
     resolvedCharacterPositions.push({ xNorm: effectiveXNorm, yPx: effectiveYPx });
 
     const spriteAsset = resolveSpriteAssetForCharacter(char, scene.captionTop);
-    const isSpriteActor =
-      Boolean(spriteAsset) ||
-      char.kind === 'sprite_actor' ||
-      Boolean(char.inlineSvg);
+    const isSpriteActor = Boolean(spriteAsset) || Boolean(char.inlineSvg);
 
     if (isSpriteActor) {
       const effectivePose = rigPose ?? {
@@ -1327,7 +1324,9 @@ export function renderVideoFrame(
           h,
           elapsedSec,
           isLiveAnimating,
-          scene.splitScreen ? 0.9 : 1.05
+          scene.splitScreen ? 0.9 : 1.05,
+          lip,
+          isSpeaking
         );
         return;
       }
@@ -1345,7 +1344,9 @@ export function renderVideoFrame(
         h,
         elapsedSec,
         tNorm,
-        scene.splitScreen ? 0.9 : 1.05
+        scene.splitScreen ? 0.9 : 1.05,
+        lip,
+        isSpeaking
       );
       return;
     }
