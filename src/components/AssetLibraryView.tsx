@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Film,
   FolderOpen,
   Image as ImageIcon,
   Layers,
@@ -8,12 +9,19 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { HybridAssetCategory, HybridAssetItem } from '../types/comic';
+import type {
+  HybridAssetCategory,
+  HybridAssetItem,
+  VideoChromaKeyMode,
+} from '../types/comic';
 import {
   getCachedAssetCatalog,
+  getProcessedVideoActorFrame,
   getSpriteSheetMetrics,
   isAudioAssetCategory,
+  isVideoAssetFormat,
   loadImageFromUrl,
+  loadVideoFromUrl,
   refreshAssetCatalog,
   resolveAssetUrlWithBackup,
 } from '../lib/hybridSpriteCatalog';
@@ -21,6 +29,22 @@ import {
   deleteCustomAssetFromVault,
   saveCustomAssetToVault,
 } from '../lib/videoStorage';
+
+function isVideoFile(file: File): boolean {
+  const lower = file.name.toLowerCase();
+  return (
+    file.type.startsWith('video/') ||
+    ['.webm', '.mp4', '.mov'].some((ext) => lower.endsWith(ext))
+  );
+}
+
+function isAudioFile(file: File): boolean {
+  const lower = file.name.toLowerCase();
+  return (
+    file.type.startsWith('audio/') ||
+    ['.mp3', '.wav', '.ogg', '.m4a'].some((ext) => lower.endsWith(ext))
+  );
+}
 
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -51,32 +75,69 @@ function SpritePreviewCanvas({ asset, animate = true }: SpritePreviewCanvasProps
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const isVideo = isVideoAssetFormat(asset.format);
     const isSheet =
-      asset.category === 'sprite_actor' && (asset.frameCount || 1) > 1;
+      !isVideo && asset.category === 'sprite_actor' && (asset.frameCount || 1) > 1;
     const cols = Math.max(1, asset.cols || 1);
     const rows = Math.max(1, asset.rows || 1);
     const frameCount = Math.max(1, asset.frameCount || cols * rows);
     const fps = Math.max(1, asset.fps || 7);
 
     let loadedImg: HTMLImageElement | null = null;
+    let loadedVid: HTMLVideoElement | null = null;
     const startWall = performance.now();
+
+    const drawBackdrop = (w: number, h: number) => {
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillRect(0, 0, w, h);
+      if (isVideo) {
+        ctx.fillStyle = '#EEF2F7';
+        const cell = 12;
+        for (let y = 0; y < h; y += cell) {
+          for (let x = ((y / cell) % 2) * cell; x < w; x += cell * 2) {
+            ctx.fillRect(x, y, cell, cell);
+          }
+        }
+      }
+      if (asset.category === 'sprite_actor') {
+        ctx.strokeStyle = '#CBD5E1';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, h - 16);
+        ctx.lineTo(w, h - 16);
+        ctx.stroke();
+      }
+    };
 
     const drawFrame = () => {
       if (cancelled || !canvas) return;
       const w = canvas.width;
       const h = canvas.height;
       ctx.clearRect(0, 0, w, h);
+      drawBackdrop(w, h);
 
-      // Subtle checkerboard/paper floor for transparency inspection
-      ctx.fillStyle = '#F8FAFC';
-      ctx.fillRect(0, 0, w, h);
-      if (asset.category === 'sprite_actor') {
-        ctx.strokeStyle = '#E2E8F0';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(0, h - 18);
-        ctx.lineTo(w, h - 18);
-        ctx.stroke();
+      if (isVideo) {
+        if (!loadedVid || !loadedVid.videoWidth) {
+          ctx.fillStyle = '#94A3B8';
+          ctx.font = '12px "Hind Siliguri", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('ভিডিও লোড হচ্ছে...', w / 2, h / 2);
+          return;
+        }
+        const elapsed = (performance.now() - startWall) / 1000;
+        const frame = getProcessedVideoActorFrame(asset, elapsed, true, animate);
+        if (frame) {
+          const pad = 10;
+          const scale = Math.min((w - pad * 2) / frame.width, (h - pad * 2) / frame.height);
+          const dw = frame.width * scale;
+          const dh = frame.height * scale;
+          const footTrim = dh * (1 - frame.bottomRatio);
+          ctx.drawImage(frame.source, (w - dw) / 2, h - 14 - dh + footTrim, dw, dh);
+        }
+        if (animate) {
+          rafId = requestAnimationFrame(drawFrame);
+        }
+        return;
       }
 
       if (!loadedImg || !loadedImg.naturalWidth) {
@@ -137,15 +198,30 @@ function SpritePreviewCanvas({ asset, animate = true }: SpritePreviewCanvasProps
       }
     };
 
-    loadImageFromUrl(asset.url, asset).then((img) => {
-      if (cancelled) return;
-      loadedImg = img;
+    if (isVideo) {
       drawFrame();
-    });
+      loadVideoFromUrl(asset.url, asset).then((vid) => {
+        if (cancelled) {
+          if (vid && asset.id === 'preview_tmp') vid.pause();
+          return;
+        }
+        loadedVid = vid;
+        drawFrame();
+      });
+    } else {
+      loadImageFromUrl(asset.url, asset).then((img) => {
+        if (cancelled) return;
+        loadedImg = img;
+        drawFrame();
+      });
+    }
 
     return () => {
       cancelled = true;
       if (rafId !== null) cancelAnimationFrame(rafId);
+      if (loadedVid && asset.id === 'preview_tmp') {
+        loadedVid.pause();
+      }
     };
   }, [asset, animate]);
 
@@ -234,6 +310,7 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
   const [uploadRows, setUploadRows] = useState(1);
   const [uploadFrameCount, setUploadFrameCount] = useState(4);
   const [uploadFps, setUploadFps] = useState(7);
+  const [uploadChromaKey, setUploadChromaKey] = useState<VideoChromaKeyMode>('auto');
   const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(null);
   const [isUploading, setIsUploading] = useState(false);
 
@@ -270,19 +347,23 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
     const first = files[0];
     setUploadFiles(files);
     setUploadPreviewUrl(files.length === 1 ? URL.createObjectURL(first) : '');
-    const lowerName = first.name.toLowerCase();
-    const isAudio =
-      first.type.startsWith('audio/') ||
-      ['.mp3', '.wav', '.ogg', '.m4a'].some((ext) => lowerName.endsWith(ext));
-    if (isAudio && !isAudioAssetCategory(uploadCategory)) {
+    const firstIsAudio = isAudioFile(first);
+    const firstIsVideo = isVideoFile(first);
+    if (firstIsAudio && !isAudioAssetCategory(uploadCategory)) {
       setUploadCategory('audio_song');
-    } else if (!isAudio && isAudioAssetCategory(uploadCategory)) {
+    } else if (firstIsVideo) {
+      setUploadCategory('sprite_actor');
+      setUploadCols(1);
+      setUploadRows(1);
+      setUploadFrameCount(1);
+      setUploadFps(24);
+    } else if (!firstIsAudio && isAudioAssetCategory(uploadCategory)) {
       setUploadCategory('sprite_actor');
       setUploadCols(4);
       setUploadRows(1);
       setUploadFrameCount(4);
     }
-    if (!isAudio && files.length === 1) {
+    if (!firstIsAudio && !firstIsVideo && files.length === 1) {
       void inferSpriteGridFromFile(first, uploadCols, uploadRows).then((g) => {
         setUploadCols(g.cols);
         setUploadRows(g.rows);
@@ -301,7 +382,7 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
     if (uploadFiles.length === 0) {
       setStatusMsg({
         type: 'err',
-        text: 'অনুগ্রহ করে অন্তত একটি SVG, PNG, MP3 অথবা WAV ফাইল নির্বাচন করুন।',
+        text: 'অনুগ্রহ করে অন্তত একটি SVG, PNG, WebM/MP4 অথবা MP3/WAV ফাইল নির্বাচন করুন।',
       });
       return;
     }
@@ -313,25 +394,26 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
     try {
       for (let i = 0; i < uploadFiles.length; i++) {
         const file = uploadFiles[i];
-        const lowerFile = file.name.toLowerCase();
-        const fileIsAudio =
-          file.type.startsWith('audio/') ||
-          ['.mp3', '.wav', '.ogg', '.m4a'].some((ext) => lowerFile.endsWith(ext));
+        const fileIsAudio = isAudioFile(file);
+        const fileIsVideo = isVideoFile(file);
         const itemCategory: HybridAssetCategory = fileIsAudio
           ? isAudioAssetCategory(uploadCategory)
             ? uploadCategory
             : 'audio_song'
-          : isAudioAssetCategory(uploadCategory)
+          : fileIsVideo
             ? 'sprite_actor'
-            : uploadCategory;
+            : isAudioAssetCategory(uploadCategory)
+              ? 'sprite_actor'
+              : uploadCategory;
 
         const cleanName =
           uploadFiles.length === 1 && uploadName.trim()
             ? uploadName.trim()
             : file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || file.name;
 
-        const grid =
-          itemCategory === 'sprite_actor'
+        const grid = fileIsVideo
+          ? { cols: 1, rows: 1, frameCount: 1 }
+          : itemCategory === 'sprite_actor'
             ? uploadFiles.length === 1
               ? { cols: uploadCols, rows: uploadRows, frameCount: uploadFrameCount }
               : await inferSpriteGridFromFile(file, uploadCols, uploadRows)
@@ -361,7 +443,10 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
         form.append('cols', String(grid.cols));
         form.append('rows', String(grid.rows));
         form.append('frameCount', String(grid.frameCount));
-        form.append('fps', String(uploadFps));
+        form.append('fps', String(fileIsVideo ? 24 : uploadFps));
+        if (fileIsVideo) {
+          form.append('chromaKey', uploadChromaKey);
+        }
 
         const res = await fetch('/api/assets/upload', {
           method: 'POST',
@@ -481,16 +566,17 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
   const actorCount = assets.filter((a) => a.category === 'sprite_actor').length;
   const audioCount = assets.filter((a) => isAudioAssetCategory(a.category)).length;
   const isUploadingAudio = isAudioAssetCategory(uploadCategory);
+  const hasSelectedVideo = uploadFiles.some(isVideoFile);
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900">
-            হাইব্রিড স্প্রাইট, ব্যাকগ্রাউন্ড ও অডিও লাইব্রেরি
+            হাইব্রিড স্প্রাইট, ভিডিও ক্লিপ, ব্যাকগ্রাউন্ড ও অডিও লাইব্রেরি
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            স্প্রাইট শিট, ব্যাকগ্রাউন্ড ও নিজস্ব MP3/WAV গান, মিউজিক (BGM) ও সাউন্ড ইফেক্ট (SFX) একসাথে পরিচালনা করুন
+            স্প্রাইট শিট, ওয়াক-সাইকেল ভিডিও (WebM/MP4), ব্যাকগ্রাউন্ড ও MP3/WAV অডিও একসাথে পরিচালনা করুন
           </p>
         </div>
 
@@ -558,7 +644,7 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
           <div className="flex items-center gap-2">
             <Upload className="h-4 w-4 text-slate-800" />
             <h2 className="text-base font-bold text-slate-900">
-              স্প্রাইট শিট / ব্যাকগ্রাউন্ড / MP3 গান আপলোড করুন
+              স্প্রাইট শিট / ওয়াক-সাইকেল ভিডিও / ব্যাকগ্রাউন্ড / MP3 আপলোড
             </h2>
           </div>
 
@@ -570,7 +656,7 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
                 onChange={(e) => {
                   const cat = e.target.value as HybridAssetCategory;
                   setUploadCategory(cat);
-                  if (cat === 'background' || isAudioAssetCategory(cat)) {
+                  if (cat === 'background' || isAudioAssetCategory(cat) || hasSelectedVideo) {
                     setUploadCols(1);
                     setUploadRows(1);
                     setUploadFrameCount(1);
@@ -582,7 +668,7 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
                 }}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
               >
-                <option value="sprite_actor">অ্যাক্টর স্প্রাইট (গরু / ছাগল / ফারহান)</option>
+                <option value="sprite_actor">অ্যাক্টর স্প্রাইট / ভিডিও ক্লিপ (গরু / ছাগল / ফারহান)</option>
                 <option value="background">দৃশ্য / ব্যাকগ্রাউন্ড (৭২০x১২৮০)</option>
                 <option value="audio_song">গান / ভোকাল (MP3/WAV)</option>
                 <option value="audio_bgm">ব্যাকগ্রাউন্ড মিউজিক (BGM)</option>
@@ -665,7 +751,25 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
             </div>
           </div>
 
-          {uploadCategory === 'sprite_actor' && (
+          {uploadCategory === 'sprite_actor' && hasSelectedVideo && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                ভিডিও ব্যাকগ্রাউন্ড রিমুভ মোড (Chroma Key)
+              </label>
+              <select
+                value={uploadChromaKey}
+                onChange={(e) => setUploadChromaKey(e.target.value as VideoChromaKeyMode)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+              >
+                <option value="auto">অটো শনাক্ত (স্বচ্ছ WebM / গ্রিন / হোয়াইট স্ক্রিন)</option>
+                <option value="green">গ্রিন স্ক্রিন রিমুভ (Green Screen)</option>
+                <option value="white">সাদা ব্যাকগ্রাউন্ড রিমুভ (White Screen)</option>
+                <option value="none">রিমুভ ছাড়া (যেমন আছে তেমন)</option>
+              </select>
+            </div>
+          )}
+
+          {uploadCategory === 'sprite_actor' && !hasSelectedVideo && (
             <div className="grid grid-cols-4 gap-2">
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-slate-600">
@@ -732,12 +836,14 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0">
               {isUploadingAudio ? (
                 <Music className="h-4 w-4" />
+              ) : hasSelectedVideo ? (
+                <Film className="h-4 w-4" />
               ) : (
                 <ImageIcon className="h-4 w-4" />
               )}
               <span>
                 {uploadFiles.length === 0
-                  ? '১ বা একাধিক SVG / PNG / MP3 বেছে নিন'
+                  ? 'SVG / PNG / WebM-MP4 ভিডিও / MP3 বেছে নিন'
                   : uploadFiles.length === 1
                     ? uploadFiles[0].name
                     : `${uploadFiles.length}টি ফাইল নির্বাচিত হয়েছে`}
@@ -745,7 +851,7 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
               <input
                 type="file"
                 multiple
-                accept=".svg,.png,.webp,.jpg,.jpeg,.mp3,.wav,.ogg,.m4a,image/*,audio/*"
+                accept=".svg,.png,.webp,.jpg,.jpeg,.webm,.mp4,.mov,.mp3,.wav,.ogg,.m4a,image/*,video/*,audio/*"
                 className="hidden"
                 onChange={(e) => handleSelectFiles(e.target.files)}
               />
@@ -770,7 +876,7 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
           {uploadFiles.length > 1 && (
             <div className="max-h-28 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-2 text-[11px] text-slate-700">
               <div className="font-semibold text-slate-800 mb-1">
-                নির্বাচিত ফাইল ({uploadFiles.length}টি) — গ্রিড ও অ্যাক্টর অটো শনাক্ত হবে:
+                নির্বাচিত ফাইল ({uploadFiles.length}টি) — গ্রিড, ভিডিও ও অ্যাক্টর অটো শনাক্ত হবে:
               </div>
               <div className="flex flex-wrap gap-1">
                 {uploadFiles.slice(0, 30).map((f, idx) => (
@@ -803,13 +909,20 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
                   name: uploadName || 'প্রিভিউ',
                   keywords: [],
                   category: uploadCategory,
-                  format: uploadFrameCount > 1 ? 'png_spritesheet' : 'png',
+                  format: hasSelectedVideo
+                    ? uploadFiles[0].name.toLowerCase().endsWith('.webm')
+                      ? 'webm'
+                      : 'mp4'
+                    : uploadFrameCount > 1
+                      ? 'png_spritesheet'
+                      : 'png',
                   source: 'uploaded',
                   url: uploadPreviewUrl,
-                  cols: uploadCols,
-                  rows: uploadRows,
-                  frameCount: uploadFrameCount,
-                  fps: uploadFps,
+                  cols: hasSelectedVideo ? 1 : uploadCols,
+                  rows: hasSelectedVideo ? 1 : uploadRows,
+                  frameCount: hasSelectedVideo ? 1 : uploadFrameCount,
+                  fps: hasSelectedVideo ? 24 : uploadFps,
+                  chromaKey: hasSelectedVideo ? uploadChromaKey : undefined,
                 }}
               />
             ))}
@@ -932,7 +1045,8 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {filteredAssets.map((asset) => {
           const isAudio = isAudioAssetCategory(asset.category);
-          const isSheet = asset.category === 'sprite_actor' && (asset.frameCount || 1) > 1;
+          const isVideo = isVideoAssetFormat(asset.format);
+          const isSheet = !isVideo && asset.category === 'sprite_actor' && (asset.frameCount || 1) > 1;
           const catLabel =
             asset.category === 'background'
               ? 'ব্যাকগ্রাউন্ড'
@@ -942,10 +1056,16 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
                   ? 'ব্যাকগ্রাউন্ড মিউজিক'
                   : asset.category === 'audio_sfx'
                     ? 'সাউন্ড ইফেক্ট'
-                    : 'স্প্রাইট অ্যাক্টর';
+                    : isVideo
+                      ? 'ভিডিও ক্লিপ'
+                      : 'স্প্রাইট অ্যাক্টর';
           const metaLine = [
             catLabel,
-            isSheet ? `${asset.frameCount} ফ্রেম · ${asset.fps || 7} FPS` : asset.format.toUpperCase(),
+            isVideo
+              ? `${asset.format.toUpperCase()} (${asset.chromaKey || 'auto'})`
+              : isSheet
+                ? `${asset.frameCount} ফ্রেম · ${asset.fps || 7} FPS`
+                : asset.format.toUpperCase(),
             asset.source === 'builtin'
               ? 'বিল্ট-ইন'
               : asset.source === 'folder'

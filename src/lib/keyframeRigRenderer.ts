@@ -8,7 +8,10 @@ import type {
   VideoCharacterState,
 } from '../types/comic';
 import type { LipSyncSample } from './lipSyncAnalyzer';
-import { getSpriteSheetMetrics } from './hybridSpriteCatalog';
+import {
+  getProcessedVideoActorFrame,
+  getSpriteSheetMetrics,
+} from './hybridSpriteCatalog';
 
 export interface InterpolatedPose {
   x: number;
@@ -597,6 +600,96 @@ export function drawSpriteSheetActor(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(char.name || 'চরিত্র', 0, -14);
+  }
+
+  ctx.restore();
+}
+
+export function drawVideoActor(
+  ctx: CanvasRenderingContext2D,
+  char: VideoCharacterState,
+  asset: HybridAssetItem,
+  pose: InterpolatedPose,
+  w: number,
+  groundY: number,
+  h: number,
+  globalT: number,
+  isAnimating: boolean,
+  baseScale = 1
+) {
+  const dir = pose.facing;
+  const vibAmp = pose.vibrate * 5.5;
+  const vibX = vibAmp > 0.1 ? Math.sin(globalT * 52) * vibAmp : 0;
+  const vibY = vibAmp > 0.1 ? Math.cos(globalT * 46) * (vibAmp * 0.7) : 0;
+
+  const worldX = pose.x * w + vibX;
+  const worldY = groundY - Math.max(-0.35, Math.min(0.85, pose.y)) * (h * 0.42) + vibY;
+  const totalScale = baseScale * pose.scale;
+
+  const actionStr = String(char.action || '').toLowerCase();
+  const idLow = `${asset.id} ${asset.name}`.toLowerCase();
+  const isWalkOrRunClip = /(walk|run|flee|chase|হাঁট|দৌড়)/.test(idLow);
+  const actionIndicatesMotion =
+    /(walk|run|flee|chase|charge|attack|jump|dance|হাঁট|দৌড়|নাচ|তাড়া|পালা)/.test(actionStr) ||
+    Math.abs(pose.leftLeg.hip) > 12;
+  const actuallyMoving = pose.isMoving || actionIndicatesMotion;
+  const shouldPlayLoop = isWalkOrRunClip ? actuallyMoving : true;
+
+  const frame = getProcessedVideoActorFrame(asset, globalT, shouldPlayLoop, isAnimating);
+
+  let drawW = 220 * totalScale;
+  let drawH = 228 * totalScale;
+  let bottomRatio = 0.94;
+  if (frame && frame.width > 0 && frame.height > 0) {
+    const aspect = frame.width / frame.height;
+    const charKey = `${char.id || ''} ${char.name || ''} ${asset.id || ''}`.toLowerCase();
+    const isGoatActor = charKey.includes('goat') || charKey.includes('ছাগল');
+    const isCowActor = charKey.includes('cow') || charKey.includes('গরু');
+    const isFarhanActor = charKey.includes('farhan') || charKey.includes('ফারহান');
+    const baseTargetH = isGoatActor ? 195 : isCowActor ? 235 : isFarhanActor ? 228 : 235;
+    const targetH = baseTargetH * totalScale;
+    const minW = aspect < 0.7 ? 78 * totalScale : 140 * totalScale;
+    drawW = Math.min(380 * totalScale, Math.max(minW, targetH * aspect));
+    drawH = drawW / aspect;
+    bottomRatio = frame.bottomRatio;
+  }
+
+  const footSeatPx = 7 * totalScale;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.18)';
+  ctx.beginPath();
+  ctx.ellipse(
+    worldX,
+    groundY + footSeatPx,
+    Math.min(115 * totalScale, drawW * 0.34),
+    12 * totalScale,
+    0,
+    0,
+    Math.PI * 2
+  );
+  ctx.fill();
+
+  ctx.translate(worldX, worldY + footSeatPx - drawH * (bottomRatio - 0.5));
+  ctx.rotate((pose.rotationDeg * Math.PI) / 180);
+  ctx.scale(dir, 1);
+
+  if (frame) {
+    ctx.drawImage(frame.source, -drawW / 2, -drawH / 2, drawW, drawH);
+  } else {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = '#1E293B';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(-80, -70, 160, 110, 22);
+    ctx.fill();
+    ctx.stroke();
+    ctx.scale(dir, 1);
+    ctx.fillStyle = '#0F172A';
+    ctx.font = '700 20px "Hind Siliguri", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(char.name || 'ভিডিও চরিত্র', 0, -14);
   }
 
   ctx.restore();

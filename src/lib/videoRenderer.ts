@@ -20,6 +20,7 @@ import {
   drawArticulatedRigCharacter,
   drawSceneVisualEffects,
   drawSpriteSheetActor,
+  drawVideoActor,
   interpolateCharacterKeyframes,
 } from './keyframeRigRenderer';
 import {
@@ -27,6 +28,7 @@ import {
   findAssetByIdOrTheme,
   getLoadedImageSync,
   getLoadedInlineSvgSync,
+  isVideoAssetFormat,
   loadImageFromUrl,
   preloadScriptAssets,
   refreshAssetCatalog,
@@ -1153,7 +1155,8 @@ export function renderVideoFrame(
   ctx: CanvasRenderingContext2D,
   script: VideoScript,
   branding: BrandingConfig,
-  elapsedSec: number
+  elapsedSec: number,
+  isLiveAnimating = false
 ) {
   const { width: w, height: h } = getVideoDimensions(script.aspectRatio);
   const { scene, sceneIndex, localT } = getSceneAtTime(script, elapsedSec);
@@ -1295,9 +1298,6 @@ export function renderVideoFrame(
       Boolean(char.inlineSvg);
 
     if (isSpriteActor) {
-      const spriteImg =
-        getLoadedInlineSvgSync(char.inlineSvg) ||
-        getLoadedImageSync(spriteAsset?.url);
       const effectivePose = rigPose ?? {
         x: defaultXNorm,
         y: 0,
@@ -1316,6 +1316,24 @@ export function renderVideoFrame(
         expression: char.expression,
         isMoving: false,
       };
+      if (spriteAsset && isVideoAssetFormat(spriteAsset.format)) {
+        drawVideoActor(
+          ctx,
+          char,
+          spriteAsset,
+          effectivePose,
+          w,
+          groundY,
+          h,
+          elapsedSec,
+          isLiveAnimating,
+          scene.splitScreen ? 0.9 : 1.05
+        );
+        return;
+      }
+      const spriteImg =
+        getLoadedInlineSvgSync(char.inlineSvg) ||
+        getLoadedImageSync(spriteAsset?.url);
       drawSpriteSheetActor(
         ctx,
         char,
@@ -1580,7 +1598,7 @@ export async function recordVideoFromScript(
       if (elapsedSec >= totalSec) {
         finished = true;
         cleanup();
-        renderVideoFrame(ctx, script, branding, totalSec - 0.01);
+        renderVideoFrame(ctx, script, branding, totalSec - 0.01, true);
         videoTrack?.requestFrame?.();
         onProgress?.(82, 'MP4 ফরম্যাটে প্রসেস হচ্ছে...');
         resolve();
@@ -1588,7 +1606,7 @@ export async function recordVideoFromScript(
       }
       if (now - lastDrawMs < 24) return;
       lastDrawMs = now;
-      renderVideoFrame(ctx, script, branding, elapsedSec);
+      renderVideoFrame(ctx, script, branding, elapsedSec, true);
       videoTrack?.requestFrame?.();
       const pct = Math.min(80, Math.round((elapsedSec / totalSec) * 80));
       onProgress?.(pct, 'ভিডিও ফ্রেম রেকর্ড হচ্ছে...');

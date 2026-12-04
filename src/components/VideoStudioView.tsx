@@ -54,6 +54,7 @@ import {
   getCachedAssetCatalog,
   getClientCustomAssetSummaries,
   isAudioAssetCategory,
+  isVideoAssetFormat,
   preloadScriptAssets,
   refreshAssetCatalog,
   resolveSpriteAssetForCharacter,
@@ -430,7 +431,8 @@ export function VideoStudioView({
             ctx,
             workingVideo,
             settings,
-            Math.min(nowElapsed, workingTotalDuration - 0.01)
+            Math.min(nowElapsed, workingTotalDuration - 0.01),
+            true
           );
         }
       }
@@ -1579,7 +1581,7 @@ export function VideoStudioView({
                         ? undefined
                         : resolveSpriteAssetForCharacter(ch, sc.captionTop);
                     return sprite
-                      ? `${ch.name} (স্প্রাইট: ${sprite.name})`
+                      ? `${ch.name} (${isVideoAssetFormat(sprite.format) ? 'ভিডিও' : 'স্প্রাইট'}: ${sprite.name})`
                       : `${ch.name} (${video.renderStyle === 'cartoon_2d' ? 'কার্টুন মানুষ' : 'স্টিক মানুষ'})`;
                   })
                   .join(' · ');
@@ -1967,7 +1969,7 @@ export function VideoStudioView({
                                     className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs"
                                   >
                                     <option value="human_rig">মানুষ (আর্টিকুলেটেড রিগ)</option>
-                                    <option value="sprite_actor">অ্যাক্টর স্প্রাইট (গরু / ছাগল / ফারহান)</option>
+                                    <option value="sprite_actor">অ্যাক্টর স্প্রাইট / ভিডিও ক্লিপ</option>
                                   </select>
 
                                   {ch.kind === 'sprite_actor' ? (
@@ -1995,7 +1997,11 @@ export function VideoStudioView({
                                         .filter((a) => a.category === 'sprite_actor')
                                         .map((a) => (
                                           <option key={a.id} value={a.id}>
-                                            {a.source !== 'builtin' ? '[কাস্টম] ' : ''}
+                                            {isVideoAssetFormat(a.format)
+                                              ? '[ভিডিও] '
+                                              : a.source !== 'builtin'
+                                                ? '[কাস্টম] '
+                                                : ''}
                                             {a.name}
                                           </option>
                                         ))}

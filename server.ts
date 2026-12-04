@@ -69,7 +69,7 @@ const uploadVideo = multer({
 
 const uploadAsset = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 25 * 1024 * 1024 },
+  limits: { fileSize: 50 * 1024 * 1024 },
 });
 
 async function ensureDataDirs() {
@@ -297,6 +297,8 @@ interface HybridAssetMeta {
     | 'svg_spritesheet'
     | 'png_spritesheet'
     | 'png'
+    | 'webm'
+    | 'mp4'
     | 'mp3'
     | 'wav'
     | 'ogg'
@@ -308,6 +310,7 @@ interface HybridAssetMeta {
   rows?: number;
   frameCount?: number;
   fps?: number;
+  chromaKey?: 'auto' | 'green' | 'white' | 'none';
   createdAt?: string;
 }
 
@@ -691,7 +694,9 @@ async function scanFolderAssets(
     for (const entry of entries) {
       if (!entry.isFile()) continue;
       const ext = path.extname(entry.name).toLowerCase();
-      if (!['.svg', '.png', '.webp', '.jpg', '.jpeg'].includes(ext)) continue;
+      const isVideoFile =
+        category === 'sprite_actor' && ['.webm', '.mp4', '.mov'].includes(ext);
+      if (!['.svg', '.png', '.webp', '.jpg', '.jpeg'].includes(ext) && !isVideoFile) continue;
       const stem = path.basename(entry.name, ext);
       const id = stem.toLowerCase().replace(/[^a-z0-9_-]/g, '_');
       if (builtinIds.has(id)) continue;
@@ -700,7 +705,7 @@ async function scanFolderAssets(
       let cols = 1;
       let rows = 1;
       let frameCount = 1;
-      let fps = 1;
+      let fps = isVideoFile ? 24 : 1;
 
       if (category === 'sprite_actor') {
         const gridMatch = stem.match(/_(\d+)x(\d+)(?:_|$)/i);
@@ -775,13 +780,17 @@ async function scanFolderAssets(
       }
 
       const format: HybridAssetMeta['format'] =
-        category === 'sprite_actor' && frameCount > 1
-          ? isSvg
-            ? 'svg_spritesheet'
-            : 'png_spritesheet'
-          : isSvg
-            ? 'svg'
-            : 'png';
+        isVideoFile
+          ? ext === '.mp4' || ext === '.mov'
+            ? 'mp4'
+            : 'webm'
+          : category === 'sprite_actor' && frameCount > 1
+            ? isSvg
+              ? 'svg_spritesheet'
+              : 'png_spritesheet'
+            : isSvg
+              ? 'svg'
+              : 'png';
 
       const displayName = stem.replace(/[_-]+/g, ' ').replace(/\b\d+x\d+\b/g, '').trim();
       const baseKw = displayName.toLowerCase().split(/\s+/).filter(Boolean);
@@ -801,6 +810,7 @@ async function scanFolderAssets(
         rows,
         frameCount,
         fps,
+        ...(isVideoFile ? { chromaKey: 'auto' as const } : {}),
       });
     }
   } catch {
@@ -990,15 +1000,21 @@ app.get('/api/assets/file/:filename', async (req, res) => {
           ? 'image/png'
           : ext === '.webp'
             ? 'image/webp'
-            : ext === '.mp3'
-              ? 'audio/mpeg'
-              : ext === '.wav'
-                ? 'audio/wav'
-                : ext === '.ogg'
-                  ? 'audio/ogg'
-                  : ext === '.m4a'
-                    ? 'audio/mp4'
-                    : 'image/jpeg';
+            : ext === '.webm'
+              ? 'video/webm'
+              : ext === '.mp4'
+                ? 'video/mp4'
+                : ext === '.mov'
+                  ? 'video/quicktime'
+                  : ext === '.mp3'
+                    ? 'audio/mpeg'
+                    : ext === '.wav'
+                      ? 'audio/wav'
+                      : ext === '.ogg'
+                        ? 'audio/ogg'
+                        : ext === '.m4a'
+                          ? 'audio/mp4'
+                          : 'image/jpeg';
     await fs.access(filePath);
     res.setHeader('Content-Type', mime);
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1015,7 +1031,7 @@ app.post('/api/assets/upload', uploadAsset.single('file'), async (req, res) => {
     const file = req.file;
     if (!file) {
       return res.status(400).json({
-        error: 'আপলোড করার জন্য একটি SVG, PNG, MP3 অথবা WAV ফাইল নির্বাচন করুন।',
+        error: 'আপলোড করার জন্য একটি SVG, PNG, WebM, MP4, MP3 অথবা WAV ফাইল নির্বাচন করুন।',
       });
     }
     const origExt = path.extname(file.originalname || '').toLowerCase();
@@ -1024,12 +1040,15 @@ app.post('/api/assets/upload', uploadAsset.single('file'), async (req, res) => {
     const isRaster =
       ['.png', '.webp', '.jpg', '.jpeg'].includes(origExt) ||
       ['image/png', 'image/webp', 'image/jpeg'].includes(mime);
+    const isVideo =
+      ['.webm', '.mp4', '.mov'].includes(origExt) || mime.startsWith('video/');
     const isAudio =
       ['.mp3', '.wav', '.ogg', '.m4a'].includes(origExt) || mime.startsWith('audio/');
 
-    if (!isSvg && !isRaster && !isAudio) {
+    if (!isSvg && !isRaster && !isVideo && !isAudio) {
       return res.status(400).json({
-        error: 'শুধুমাত্র .svg, .png, .webp, .jpg, .mp3, .wav, .ogg অথবা .m4a ফাইল আপলোড করা যাবে।',
+        error:
+          'শুধুমাত্র .svg, .png, .webp, .jpg, .webm, .mp4, .mp3, .wav, .ogg অথবা .m4a ফাইল আপলোড করা যাবে।',
       });
     }
 
@@ -1042,22 +1061,29 @@ app.post('/api/assets/upload', uploadAsset.single('file'), async (req, res) => {
       rows = '1',
       frameCount = '4',
       fps = '7',
+      chromaKey = 'auto',
     } = req.body ?? {};
 
     const cleanCategory: HybridAssetMeta['category'] = isAudio
       ? category === 'audio_bgm' || category === 'audio_sfx' || category === 'audio_song'
         ? category
         : 'audio_song'
-      : category === 'background'
-        ? 'background'
-        : category === 'prop'
-          ? 'prop'
-          : 'sprite_actor';
+      : isVideo
+        ? 'sprite_actor'
+        : category === 'background'
+          ? 'background'
+          : category === 'prop'
+            ? 'prop'
+            : 'sprite_actor';
 
-    const parsedCols = Math.max(1, Math.min(16, Number(cols) || 1));
-    const parsedRows = Math.max(1, Math.min(8, Number(rows) || 1));
-    const parsedFrames = Math.max(1, Math.min(64, Number(frameCount) || parsedCols * parsedRows));
-    const parsedFps = Math.max(1, Math.min(24, Number(fps) || 7));
+    const parsedCols = isVideo ? 1 : Math.max(1, Math.min(16, Number(cols) || 1));
+    const parsedRows = isVideo ? 1 : Math.max(1, Math.min(8, Number(rows) || 1));
+    const parsedFrames = isVideo ? 1 : Math.max(1, Math.min(64, Number(frameCount) || parsedCols * parsedRows));
+    const parsedFps = isVideo ? 24 : Math.max(1, Math.min(24, Number(fps) || 7));
+    const cleanChromaKey: HybridAssetMeta['chromaKey'] =
+      chromaKey === 'green' || chromaKey === 'white' || chromaKey === 'none'
+        ? chromaKey
+        : 'auto';
 
     const baseName = String(
       name || path.basename(file.originalname, origExt) || 'custom_asset'
@@ -1071,19 +1097,25 @@ app.post('/api/assets/upload', uploadAsset.single('file'), async (req, res) => {
     const id = `${slug || 'asset'}_${Date.now().toString(36).slice(-5)}_${randSuffix}`;
     const safeExt = isSvg
       ? '.svg'
-      : isAudio
-        ? origExt === '.wav' || mime.includes('wav')
-          ? '.wav'
-          : origExt === '.ogg' || mime.includes('ogg')
-            ? '.ogg'
-            : origExt === '.m4a' || mime.includes('mp4')
-              ? '.m4a'
-              : '.mp3'
-        : origExt === '.webp'
-          ? '.webp'
-          : origExt === '.jpg' || origExt === '.jpeg'
-            ? '.jpg'
-            : '.png';
+      : isVideo
+        ? origExt === '.mp4' || mime.includes('mp4')
+          ? '.mp4'
+          : origExt === '.mov' || mime.includes('quicktime')
+            ? '.mp4'
+            : '.webm'
+        : isAudio
+          ? origExt === '.wav' || mime.includes('wav')
+            ? '.wav'
+            : origExt === '.ogg' || mime.includes('ogg')
+              ? '.ogg'
+              : origExt === '.m4a' || mime.includes('mp4')
+                ? '.m4a'
+                : '.mp3'
+          : origExt === '.webp'
+            ? '.webp'
+            : origExt === '.jpg' || origExt === '.jpeg'
+              ? '.jpg'
+              : '.png';
     const fileName = `${id}${safeExt}`;
     const filePath = resolveConfinedAssetPath(fileName);
     if (!filePath) {
@@ -1105,15 +1137,19 @@ app.post('/api/assets/upload', uploadAsset.single('file'), async (req, res) => {
           .filter(Boolean);
 
     const isSheet = cleanCategory === 'sprite_actor' && parsedFrames > 1;
-    const format: HybridAssetMeta['format'] = isAudio
-      ? (safeExt.slice(1) as 'mp3' | 'wav' | 'ogg' | 'm4a')
-      : isSheet
-        ? isSvg
-          ? 'svg_spritesheet'
-          : 'png_spritesheet'
-        : isSvg
-          ? 'svg'
-          : 'png';
+    const format: HybridAssetMeta['format'] = isVideo
+      ? safeExt === '.mp4'
+        ? 'mp4'
+        : 'webm'
+      : isAudio
+        ? (safeExt.slice(1) as 'mp3' | 'wav' | 'ogg' | 'm4a')
+        : isSheet
+          ? isSvg
+            ? 'svg_spritesheet'
+            : 'png_spritesheet'
+          : isSvg
+            ? 'svg'
+            : 'png';
 
     const autoKeywords = Array.from(
       new Set([
@@ -1136,7 +1172,13 @@ app.post('/api/assets/upload', uploadAsset.single('file'), async (req, res) => {
       url: `/api/assets/file/${encodeURIComponent(fileName)}`,
       fileName,
       ...(cleanCategory === 'sprite_actor'
-        ? { cols: parsedCols, rows: parsedRows, frameCount: parsedFrames, fps: parsedFps }
+        ? {
+            cols: parsedCols,
+            rows: parsedRows,
+            frameCount: parsedFrames,
+            fps: parsedFps,
+            ...(isVideo ? { chromaKey: cleanChromaKey } : {}),
+          }
         : {}),
       createdAt: new Date().toISOString(),
     };
@@ -1555,12 +1597,17 @@ app.post('/api/generate-video', async (req, res) => {
                 : 'sprite_actor';
         const rawFmt = String(ca.format || 'png_spritesheet');
         const fmt: HybridAssetMeta['format'] = (
-          ['svg', 'png', 'png_spritesheet', 'svg_spritesheet', 'mp3', 'wav', 'ogg', 'm4a'].includes(
+          ['svg', 'png', 'png_spritesheet', 'svg_spritesheet', 'webm', 'mp4', 'mp3', 'wav', 'ogg', 'm4a'].includes(
             rawFmt
           )
             ? rawFmt
             : 'png_spritesheet'
         ) as HybridAssetMeta['format'];
+        const rawChroma = String(ca.chromaKey || 'auto');
+        const chromaKey: HybridAssetMeta['chromaKey'] =
+          rawChroma === 'green' || rawChroma === 'white' || rawChroma === 'none'
+            ? rawChroma
+            : 'auto';
         mergedById.set(cid.toLowerCase(), {
           id: cid,
           name: String(ca.name || cid),
@@ -1575,6 +1622,7 @@ app.post('/api/generate-video', async (req, res) => {
           rows: Number(ca.rows) || undefined,
           frameCount: Number(ca.frameCount) || undefined,
           fps: Number(ca.fps) || undefined,
+          ...(fmt === 'webm' || fmt === 'mp4' ? { chromaKey } : {}),
         });
       }
     }
@@ -2432,10 +2480,13 @@ app.post('/api/generate-video', async (req, res) => {
       .join(' | ');
     const availableSpriteActors = hybridCatalog
       .filter((a) => a.category === 'sprite_actor')
-      .map(
-        (a) =>
-          `${a.id} (${a.source !== 'builtin' ? 'CUSTOM ' : ''}"${a.name}" · ${a.cols || 1}x${a.rows || 1} · keywords: ${a.keywords.slice(0, 8).join(', ')})`
-      )
+      .map((a) => {
+        const isVid = a.format === 'webm' || a.format === 'mp4';
+        const kindTag = isVid
+          ? `VIDEO CLIP ${a.format.toUpperCase()}`
+          : `${a.cols || 1}x${a.rows || 1}`;
+        return `${a.id} (${a.source !== 'builtin' ? 'CUSTOM ' : ''}"${a.name}" · ${kindTag} · keywords: ${a.keywords.slice(0, 8).join(', ')})`;
+      })
       .join(' | ');
 
     const styleGuidance =

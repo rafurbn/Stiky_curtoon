@@ -376,10 +376,14 @@ export type HybridAssetFormat =
   | 'svg_spritesheet'
   | 'png_spritesheet'
   | 'png'
+  | 'webm'
+  | 'mp4'
   | 'mp3'
   | 'wav'
   | 'ogg'
   | 'm4a';
+
+export type VideoChromaKeyMode = 'auto' | 'green' | 'white' | 'none';
 
 export interface HybridAssetItem {
   id: string;
@@ -393,6 +397,7 @@ export interface HybridAssetItem {
   rows?: number;
   frameCount?: number;
   fps?: number;
+  chromaKey?: VideoChromaKeyMode;
   fileName?: string;
   createdAt?: string;
 }

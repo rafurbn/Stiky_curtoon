@@ -1,4 +1,9 @@
-import type { HybridAssetItem, VideoCharacterState, VideoScript } from '../types/comic';
+import type {
+  HybridAssetItem,
+  VideoChromaKeyMode,
+  VideoCharacterState,
+  VideoScript,
+} from '../types/comic';
 import {
   resolveCanonicalCharacterId,
   tryResolveActorId,
@@ -350,6 +355,10 @@ export function isAudioAssetCategory(cat?: HybridAssetItem['category']): boolean
   return cat === 'audio_song' || cat === 'audio_bgm' || cat === 'audio_sfx';
 }
 
+export function isVideoAssetFormat(fmt?: HybridAssetItem['format']): boolean {
+  return fmt === 'webm' || fmt === 'mp4';
+}
+
 function registerAssetBackupKeys(asset: HybridAssetItem, dataUrl: string) {
   if (!dataUrl) return;
   fallbackDataUrlByAssetUrl.set(asset.id, dataUrl);
@@ -460,6 +469,7 @@ export function getClientCustomAssetSummaries(): Array<{
   rows?: number;
   frameCount?: number;
   fps?: number;
+  chromaKey?: VideoChromaKeyMode;
 }> {
   return cachedCatalog
     .filter((a) => a.source !== 'builtin')
@@ -473,6 +483,7 @@ export function getClientCustomAssetSummaries(): Array<{
       rows: a.rows,
       frameCount: a.frameCount,
       fps: a.fps,
+      ...(a.chromaKey ? { chromaKey: a.chromaKey } : {}),
     }));
 }
 
@@ -1079,7 +1090,11 @@ export async function preloadScriptAssets(script: VideoScript): Promise<void> {
     for (const ch of sc.characters) {
       const actorAsset = resolveSpriteAssetForCharacter(ch, sc.captionTop);
       if (actorAsset?.url) {
-        tasks.push(loadImageFromUrl(actorAsset.url));
+        if (isVideoAssetFormat(actorAsset.format)) {
+          tasks.push(loadVideoFromUrl(actorAsset.url, actorAsset));
+        } else {
+          tasks.push(loadImageFromUrl(actorAsset.url));
+        }
       }
       if (ch.inlineSvg) {
         const key = getInlineSvgDataUrl(ch.inlineSvg);
@@ -1410,4 +1425,398 @@ export function resolveSpriteAssetForCharacter(
   }
 
   return bestScore > 0 ? best : undefined;
+}
+
+/* ============================================================================
+ * VIDEO ACTOR LOADER & REAL-TIME GREEN/WHITE SCREEN CHROMA-KEY PROCESSOR
+ * ========================================================================== */
+
+const videoCache = new Map<string, HTMLVideoElement>();
+const pendingVideoLoads = new Map<string, Promise<HTMLVideoElement | null>>();
+
+interface VideoKeyScratchState {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  lastTime: number;
+  lastMode: VideoChromaKeyMode;
+  bottomRatio: number;
+  ready: boolean;
+}
+
+const videoKeyStateMap = new WeakMap<HTMLVideoElement, VideoKeyScratchState>();
+
+export function loadVideoFromUrl(
+  url: string,
+  metaHint?: Pick<HybridAssetItem, 'id' | 'chromaKey'>
+): Promise<HTMLVideoElement | null> {
+  if (!url) return Promise.resolve(null);
+  const resolved = resolveAssetUrlWithBackup(url, metaHint?.id) || url;
+  const existing = videoCache.get(resolved) || videoCache.get(url);
+  if (existing && existing.readyState >= 2 && existing.videoWidth > 0) {
+    return Promise.resolve(existing);
+  }
+  const inflight = pendingVideoLoads.get(resolved);
+  if (inflight) return inflight;
+
+  const p = new Promise<HTMLVideoElement | null>((resolve) => {
+    const createAndAttach = (srcUrl: string, useCors: boolean, onFail: () => void) => {
+      const vid = document.createElement('video');
+      vid.muted = true;
+      vid.defaultMuted = true;
+      vid.playsInline = true;
+      vid.loop = true;
+      vid.preload = 'auto';
+      if (useCors) vid.crossOrigin = 'anonymous';
+
+      let settled = false;
+      const doneOk = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        videoCache.set(resolved, vid);
+        videoCache.set(url, vid);
+        pendingVideoLoads.delete(resolved);
+        notifyImageLoadListeners();
+        resolve(vid);
+      };
+
+      const doneErr = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        onFail();
+      };
+
+      const timer = window.setTimeout(() => {
+        if (vid.readyState >= 2 && vid.videoWidth > 0) {
+          doneOk();
+        } else {
+          doneErr();
+        }
+      }, 9000);
+
+      vid.onloadeddata = () => {
+        if (vid.videoWidth > 0) doneOk();
+      };
+      vid.oncanplay = () => {
+        if (vid.videoWidth > 0) doneOk();
+      };
+      vid.onerror = () => doneErr();
+      vid.src = srcUrl;
+      vid.load();
+    };
+
+    const tryBackup = () => {
+      const backup =
+        getAudioBackupDataUrl(url, metaHint?.id) ||
+        fallbackDataUrlByAssetUrl.get(resolved) ||
+        fallbackDataUrlByAssetUrl.get(url);
+      if (backup && backup !== resolved) {
+        createAndAttach(backup, false, () => {
+          pendingVideoLoads.delete(resolved);
+          resolve(null);
+        });
+        return;
+      }
+      pendingVideoLoads.delete(resolved);
+      resolve(null);
+    };
+
+    createAndAttach(resolved, !resolved.startsWith('data:') && !resolved.startsWith('blob:'), () => {
+      if (!resolved.startsWith('data:') && !resolved.startsWith('blob:')) {
+        createAndAttach(resolved, false, tryBackup);
+      } else {
+        tryBackup();
+      }
+    });
+  });
+
+  pendingVideoLoads.set(resolved, p);
+  return p;
+}
+
+function measureCanvasBottomRatio(data: Uint8ClampedArray, w: number, h: number): number {
+  for (let y = h - 2; y >= 2; y--) {
+    const rowOff = y * w;
+    let count = 0;
+    for (let x = 2; x < w - 2; x++) {
+      if (data[(rowOff + x) * 4 + 3] >= 75) {
+        count++;
+        if (count >= 2) {
+          return Math.max(0.7, Math.min(0.98, (y + 1) / h));
+        }
+      }
+    }
+  }
+  return 0.94;
+}
+
+function detectBorderChromaMode(
+  data: Uint8ClampedArray,
+  w: number,
+  h: number
+): 'alpha' | 'green' | 'white' | 'none' {
+  const sampleCoords = [
+    [2, 2],
+    [w - 3, 2],
+    [2, Math.floor(h * 0.25)],
+    [w - 3, Math.floor(h * 0.25)],
+    [Math.floor(w * 0.5), 2],
+    [2, h - 3],
+    [w - 3, h - 3],
+  ];
+  let alphaZeroCount = 0;
+  let greenCount = 0;
+  let whiteCount = 0;
+  let samples = 0;
+
+  for (const [sx, sy] of sampleCoords) {
+    if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+    const i = (sy * w + sx) * 4;
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const a = data[i + 3];
+    samples++;
+    if (a < 40) {
+      alphaZeroCount++;
+      continue;
+    }
+    const maxC = Math.max(r, g, b);
+    const minC = Math.min(r, g, b);
+    if (g > 65 && g - Math.max(r, b) > 22) {
+      greenCount++;
+    } else if (minC >= 185 && maxC - minC <= 36) {
+      whiteCount++;
+    }
+  }
+
+  if (samples > 0 && alphaZeroCount >= Math.ceil(samples * 0.5)) return 'alpha';
+  if (greenCount >= 3) return 'green';
+  if (whiteCount >= 3) return 'white';
+  return 'none';
+}
+
+function applyGreenScreenRemoval(data: Uint8ClampedArray, w: number, h: number) {
+  const total = w * h;
+  for (let p = 0; p < total; p++) {
+    const i = p * 4;
+    const a = data[i + 3];
+    if (a === 0) continue;
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const maxRB = r > b ? r : b;
+    const excess = g - maxRB;
+    if (g > 62 && excess > 16) {
+      const strength = Math.min(1, (excess - 16) / 38);
+      data[i + 3] = Math.round(a * (1 - strength));
+      // Despill green halo along semi-transparent silhouettes
+      data[i + 1] = Math.max(0, Math.round(g - excess * 0.88));
+    }
+  }
+}
+
+function applyWhiteBorderFloodRemoval(data: Uint8ClampedArray, w: number, h: number) {
+  const isWhiteSeed = (idx4: number): boolean => {
+    const a = data[idx4 + 3];
+    if (a < 30) return true;
+    const r = data[idx4];
+    const g = data[idx4 + 1];
+    const b = data[idx4 + 2];
+    const maxC = Math.max(r, g, b);
+    const minC = Math.min(r, g, b);
+    return minC >= 188 && maxC - minC <= 34;
+  };
+
+  const total = w * h;
+  const visited = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  let head = 0;
+  let tail = 0;
+
+  const pushIfWhite = (p: number) => {
+    if (visited[p]) return;
+    if (isWhiteSeed(p * 4)) {
+      visited[p] = 1;
+      queue[tail++] = p;
+    }
+  };
+
+  for (let x = 0; x < w; x++) {
+    pushIfWhite(x);
+    pushIfWhite((h - 1) * w + x);
+  }
+  for (let y = 0; y < h; y++) {
+    pushIfWhite(y * w);
+    pushIfWhite(y * w + (w - 1));
+  }
+
+  while (head < tail) {
+    const p = queue[head++];
+    data[p * 4 + 3] = 0;
+    const x = p % w;
+    const y = (p - x) / w;
+    if (x > 0) pushIfWhite(p - 1);
+    if (x + 1 < w) pushIfWhite(p + 1);
+    if (y > 0) pushIfWhite(p - w);
+    if (y + 1 < h) pushIfWhite(p + w);
+  }
+
+  // Smooth 1px anti-aliased fringe adjacent to removed white background
+  for (let y = 1; y < h - 1; y++) {
+    const rowOff = y * w;
+    for (let x = 1; x < w - 1; x++) {
+      const p = rowOff + x;
+      if (visited[p]) continue;
+      if (!visited[p - 1] && !visited[p + 1] && !visited[p - w] && !visited[p + w]) {
+        continue;
+      }
+      const i = p * 4;
+      const lum = (data[i] + data[i + 1] + data[i + 2]) / 3;
+      const spread = Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]);
+      if (lum >= 170 && spread <= 28) {
+        data[i + 3] = lum >= 198 ? 0 : Math.round(((210 - lum) / 40) * 180);
+      }
+    }
+  }
+}
+
+export interface ProcessedVideoActorFrame {
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  bottomRatio: number;
+}
+
+export function getProcessedVideoActorFrame(
+  asset: HybridAssetItem,
+  globalT: number,
+  shouldPlayLoop: boolean,
+  isAnimating: boolean
+): ProcessedVideoActorFrame | null {
+  const url = resolveAssetUrlWithBackup(asset.url, asset.id) || asset.url;
+  if (!url) return null;
+
+  const vid = videoCache.get(url) || videoCache.get(asset.url);
+  if (!vid) {
+    void loadVideoFromUrl(url, asset);
+    return null;
+  }
+  if (vid.readyState < 2 || !vid.videoWidth || !vid.videoHeight) {
+    return null;
+  }
+
+  const dur = Number.isFinite(vid.duration) && vid.duration > 0.08 ? vid.duration : 2.0;
+  if (!shouldPlayLoop) {
+    if (!vid.paused) vid.pause();
+    const holdTime = Math.min(0.05, dur * 0.1);
+    if (Math.abs(vid.currentTime - holdTime) > 0.08 && !vid.seeking) {
+      vid.currentTime = holdTime;
+    }
+  } else if (isAnimating) {
+    vid.loop = true;
+    if (vid.paused) {
+      vid.play().catch(() => {});
+    }
+  } else {
+    if (!vid.paused) vid.pause();
+    const targetT = ((globalT % dur) + dur) % dur;
+    if (Math.abs(vid.currentTime - targetT) > 0.07 && !vid.seeking) {
+      const onSeeked = () => {
+        vid.removeEventListener('seeked', onSeeked);
+        notifyImageLoadListeners();
+      };
+      vid.addEventListener('seeked', onSeeked, { once: true });
+      vid.currentTime = targetT;
+    }
+  }
+
+  const mode: VideoChromaKeyMode = asset.chromaKey || 'auto';
+  if (mode === 'none') {
+    return {
+      source: vid,
+      width: vid.videoWidth,
+      height: vid.videoHeight,
+      bottomRatio: 0.94,
+    };
+  }
+
+  let scratch = videoKeyStateMap.get(vid);
+  const scale = Math.min(1, 460 / Math.max(vid.videoWidth, vid.videoHeight));
+  const cw = Math.max(32, Math.round(vid.videoWidth * scale));
+  const ch = Math.max(32, Math.round(vid.videoHeight * scale));
+
+  if (!scratch) {
+    const canvas = document.createElement('canvas');
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      return { source: vid, width: vid.videoWidth, height: vid.videoHeight, bottomRatio: 0.94 };
+    }
+    scratch = {
+      canvas,
+      ctx,
+      lastTime: -1,
+      lastMode: mode,
+      bottomRatio: 0.94,
+      ready: false,
+    };
+    videoKeyStateMap.set(vid, scratch);
+  } else if (scratch.canvas.width !== cw || scratch.canvas.height !== ch) {
+    scratch.canvas.width = cw;
+    scratch.canvas.height = ch;
+    scratch.ready = false;
+  }
+
+  if (
+    scratch.ready &&
+    scratch.lastMode === mode &&
+    Math.abs(vid.currentTime - scratch.lastTime) < 0.015
+  ) {
+    return {
+      source: scratch.canvas,
+      width: cw,
+      height: ch,
+      bottomRatio: scratch.bottomRatio,
+    };
+  }
+
+  try {
+    scratch.ctx.clearRect(0, 0, cw, ch);
+    scratch.ctx.drawImage(vid, 0, 0, cw, ch);
+    const imgData = scratch.ctx.getImageData(0, 0, cw, ch);
+    const data = imgData.data;
+
+    const effectiveMode =
+      mode === 'auto' ? detectBorderChromaMode(data, cw, ch) : mode;
+
+    if (effectiveMode === 'green') {
+      applyGreenScreenRemoval(data, cw, ch);
+      scratch.ctx.putImageData(imgData, 0, 0);
+    } else if (effectiveMode === 'white') {
+      applyWhiteBorderFloodRemoval(data, cw, ch);
+      scratch.ctx.putImageData(imgData, 0, 0);
+    }
+
+    scratch.bottomRatio = measureCanvasBottomRatio(data, cw, ch);
+    scratch.lastTime = vid.currentTime;
+    scratch.lastMode = mode;
+    scratch.ready = true;
+
+    return {
+      source: scratch.canvas,
+      width: cw,
+      height: ch,
+      bottomRatio: scratch.bottomRatio,
+    };
+  } catch {
+    return {
+      source: vid,
+      width: vid.videoWidth,
+      height: vid.videoHeight,
+      bottomRatio: 0.94,
+    };
+  }
 }
