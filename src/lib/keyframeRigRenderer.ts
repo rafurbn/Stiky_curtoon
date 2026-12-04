@@ -628,9 +628,9 @@ export function drawVideoActor(
 
   const actionStr = String(char.action || '').toLowerCase();
   const idLow = `${asset.id} ${asset.name}`.toLowerCase();
-  const isWalkOrRunClip = /(walk|run|flee|chase|হাঁট|দৌড়)/.test(idLow);
+  const isWalkOrRunClip = /(walk|run|flee|chase|charge|হাঁট|দৌড়|তাড়া|গুঁতো)/.test(idLow);
   const actionIndicatesMotion =
-    /(walk|run|flee|chase|charge|attack|jump|dance|হাঁট|দৌড়|নাচ|তাড়া|পালা)/.test(actionStr) ||
+    /(walk|run|flee|chase|charge|attack|butt|jump|dance|হাঁট|দৌড়|নাচ|তাড়া|পালা|গুঁতো|তেড়ে)/.test(actionStr) ||
     Math.abs(pose.leftLeg.hip) > 12;
   const actuallyMoving = pose.isMoving || actionIndicatesMotion;
   const shouldPlayLoop = isWalkOrRunClip ? actuallyMoving : true;
@@ -640,8 +640,9 @@ export function drawVideoActor(
   let drawW = 220 * totalScale;
   let drawH = 228 * totalScale;
   let bottomRatio = 0.94;
-  if (frame && frame.width > 0 && frame.height > 0) {
-    const aspect = frame.width / frame.height;
+  let flipFactor = 1;
+  if (frame && frame.sw > 0 && frame.sh > 0) {
+    const aspect = frame.sw / frame.sh;
     const charKey = `${char.id || ''} ${char.name || ''} ${asset.id || ''}`.toLowerCase();
     const isGoatActor = charKey.includes('goat') || charKey.includes('ছাগল');
     const isCowActor = charKey.includes('cow') || charKey.includes('গরু');
@@ -652,6 +653,7 @@ export function drawVideoActor(
     drawW = Math.min(380 * totalScale, Math.max(minW, targetH * aspect));
     drawH = drawW / aspect;
     bottomRatio = frame.bottomRatio;
+    flipFactor = frame.defaultFacing;
   }
 
   const footSeatPx = 7 * totalScale;
@@ -672,10 +674,20 @@ export function drawVideoActor(
 
   ctx.translate(worldX, worldY + footSeatPx - drawH * (bottomRatio - 0.5));
   ctx.rotate((pose.rotationDeg * Math.PI) / 180);
-  ctx.scale(dir, 1);
+  ctx.scale(dir * flipFactor, 1);
 
   if (frame) {
-    ctx.drawImage(frame.source, -drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.drawImage(
+      frame.source,
+      frame.sx,
+      frame.sy,
+      frame.sw,
+      frame.sh,
+      -drawW / 2,
+      -drawH / 2,
+      drawW,
+      drawH
+    );
   } else {
     ctx.fillStyle = '#FFFFFF';
     ctx.strokeStyle = '#1E293B';

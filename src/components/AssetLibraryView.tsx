@@ -128,11 +128,21 @@ function SpritePreviewCanvas({ asset, animate = true }: SpritePreviewCanvasProps
         const frame = getProcessedVideoActorFrame(asset, elapsed, true, animate);
         if (frame) {
           const pad = 10;
-          const scale = Math.min((w - pad * 2) / frame.width, (h - pad * 2) / frame.height);
-          const dw = frame.width * scale;
-          const dh = frame.height * scale;
+          const scale = Math.min((w - pad * 2) / frame.sw, (h - pad * 2) / frame.sh);
+          const dw = frame.sw * scale;
+          const dh = frame.sh * scale;
           const footTrim = dh * (1 - frame.bottomRatio);
-          ctx.drawImage(frame.source, (w - dw) / 2, h - 14 - dh + footTrim, dw, dh);
+          ctx.drawImage(
+            frame.source,
+            frame.sx,
+            frame.sy,
+            frame.sw,
+            frame.sh,
+            (w - dw) / 2,
+            h - 14 - dh + footTrim,
+            dw,
+            dh
+          );
         }
         if (animate) {
           rafId = requestAnimationFrame(drawFrame);

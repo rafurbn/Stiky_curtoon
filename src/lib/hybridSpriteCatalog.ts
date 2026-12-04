@@ -1439,7 +1439,12 @@ interface VideoKeyScratchState {
   ctx: CanvasRenderingContext2D;
   lastTime: number;
   lastMode: VideoChromaKeyMode;
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
   bottomRatio: number;
+  defaultFacing: 1 | -1;
   ready: boolean;
 }
 
@@ -1535,27 +1540,111 @@ export function loadVideoFromUrl(
   return p;
 }
 
-function measureCanvasBottomRatio(data: Uint8ClampedArray, w: number, h: number): number {
-  for (let y = h - 2; y >= 2; y--) {
+function clearTopLeftCornerWatermark(data: Uint8ClampedArray, w: number, h: number) {
+  const maxX = Math.min(w, Math.floor(w * 0.22));
+  const maxY = Math.min(h, Math.floor(h * 0.065));
+  for (let y = 0; y < maxY; y++) {
+    const rowOff = y * w;
+    for (let x = 0; x < maxX; x++) {
+      data[(rowOff + x) * 4 + 3] = 0;
+    }
+  }
+}
+
+function measureTightContentBox(
+  data: Uint8ClampedArray,
+  w: number,
+  h: number
+): { sx: number; sy: number; sw: number; sh: number; bottomRatio: number; defaultFacing: 1 | -1 } {
+  let minX = w;
+  let maxX = -1;
+  let minY = h;
+  let maxY = -1;
+
+  for (let y = 0; y < h; y++) {
     const rowOff = y * w;
     let count = 0;
-    for (let x = 2; x < w - 2; x++) {
-      if (data[(rowOff + x) * 4 + 3] >= 75) {
+    let rMinX = w;
+    let rMaxX = -1;
+    for (let x = 0; x < w; x++) {
+      if (data[(rowOff + x) * 4 + 3] >= 80) {
         count++;
-        if (count >= 2) {
-          return Math.max(0.7, Math.min(0.98, (y + 1) / h));
+        if (x < rMinX) rMinX = x;
+        if (x > rMaxX) rMaxX = x;
+      }
+    }
+    if (count >= 3) {
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (rMinX < minX) minX = rMinX;
+      if (rMaxX > maxX) maxX = rMaxX;
+    }
+  }
+
+  if (maxX <= minX || maxY <= minY) {
+    return { sx: 0, sy: 0, sw: w, sh: h, bottomRatio: 0.94, defaultFacing: 1 };
+  }
+
+  const pad = 4;
+  const sx = Math.max(0, minX - pad);
+  const sy = Math.max(0, minY - pad);
+  const ex = Math.min(w, maxX + 1 + pad);
+  const ey = Math.min(h, maxY + 1 + pad);
+  const sw = Math.max(16, ex - sx);
+  const sh = Math.max(16, ey - sy);
+  const bottomRatio = Math.max(0.7, Math.min(0.99, (maxY + 1 - sy) / sh));
+
+  // For wide quadruped sprites (cow/goat), detect head side so left-facing clips flip properly
+  let defaultFacing: 1 | -1 = 1;
+  const aspect = sw / Math.max(1, sh);
+  if (aspect >= 0.72) {
+    let pinkX = 0;
+    let pinkN = 0;
+    let topX = 0;
+    let topN = 0;
+    let allX = 0;
+    let allN = 0;
+    const pinkCutY = minY + Math.floor((maxY - minY + 1) * 0.72);
+    const topCutY = minY + Math.floor((maxY - minY + 1) * 0.42);
+    for (let y = minY; y <= maxY; y++) {
+      const rowOff = y * w;
+      for (let x = minX; x <= maxX; x++) {
+        const i = (rowOff + x) * 4;
+        if (data[i + 3] < 80) continue;
+        allX += x;
+        allN++;
+        if (y <= topCutY) {
+          topX += x;
+          topN++;
+        }
+        if (y <= pinkCutY) {
+          const r = data[i];
+          const g = data[i + 1];
+          const b = data[i + 2];
+          if (r > 180 && r - g > 30 && r - b > 30) {
+            pinkX += x;
+            pinkN++;
+          }
         }
       }
     }
+    if (pinkN >= 40) {
+      const pinkRel = (pinkX / pinkN - sx) / sw;
+      if (pinkRel < 0.44) defaultFacing = -1;
+    } else if (topN > 40 && allN > 80) {
+      const offsetRatio = (topX / topN - allX / allN) / sw;
+      if (offsetRatio < -0.05) defaultFacing = -1;
+    }
   }
-  return 0.94;
+
+  return { sx, sy, sw, sh, bottomRatio, defaultFacing };
 }
 
 function detectBorderChromaMode(
   data: Uint8ClampedArray,
   w: number,
   h: number
-): 'alpha' | 'green' | 'white' | 'none' {
+): 'alpha' | 'green' | 'white' | 'studio_grey' | 'none' {
   const sampleCoords = [
     [2, 2],
     [w - 3, 2],
@@ -1568,6 +1657,7 @@ function detectBorderChromaMode(
   let alphaZeroCount = 0;
   let greenCount = 0;
   let whiteCount = 0;
+  let studioGreyCount = 0;
   let samples = 0;
 
   for (const [sx, sy] of sampleCoords) {
@@ -1588,12 +1678,15 @@ function detectBorderChromaMode(
       greenCount++;
     } else if (minC >= 185 && maxC - minC <= 36) {
       whiteCount++;
+    } else if (minC >= 45 && maxC <= 195 && maxC - minC <= 28 && r - b <= 10) {
+      studioGreyCount++;
     }
   }
 
   if (samples > 0 && alphaZeroCount >= Math.ceil(samples * 0.5)) return 'alpha';
   if (greenCount >= 3) return 'green';
   if (whiteCount >= 3) return 'white';
+  if (studioGreyCount >= 4) return 'studio_grey';
   return 'none';
 }
 
@@ -1611,7 +1704,6 @@ function applyGreenScreenRemoval(data: Uint8ClampedArray, w: number, h: number) 
     if (g > 62 && excess > 16) {
       const strength = Math.min(1, (excess - 16) / 38);
       data[i + 3] = Math.round(a * (1 - strength));
-      // Despill green halo along semi-transparent silhouettes
       data[i + 1] = Math.max(0, Math.round(g - excess * 0.88));
     }
   }
@@ -1682,11 +1774,64 @@ function applyWhiteBorderFloodRemoval(data: Uint8ClampedArray, w: number, h: num
   }
 }
 
+function applyStudioGreyBackdropRemoval(data: Uint8ClampedArray, w: number, h: number) {
+  const isNeutralStudio = (idx4: number): boolean => {
+    const a = data[idx4 + 3];
+    if (a < 30) return true;
+    const r = data[idx4];
+    const g = data[idx4 + 1];
+    const b = data[idx4 + 2];
+    const maxC = Math.max(r, g, b);
+    const minC = Math.min(r, g, b);
+    const lum = (r + g + b) / 3;
+    return lum >= 48 && lum <= 206 && maxC - minC <= 28 && r - b <= 8;
+  };
+
+  const total = w * h;
+  const visited = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  let head = 0;
+  let tail = 0;
+
+  const pushIfStudio = (p: number) => {
+    if (visited[p]) return;
+    if (isNeutralStudio(p * 4)) {
+      visited[p] = 1;
+      queue[tail++] = p;
+    }
+  };
+
+  for (let x = 0; x < w; x++) {
+    pushIfStudio(x);
+    pushIfStudio((h - 1) * w + x);
+  }
+  for (let y = 0; y < h; y++) {
+    pushIfStudio(y * w);
+    pushIfStudio(y * w + (w - 1));
+  }
+
+  while (head < tail) {
+    const p = queue[head++];
+    data[p * 4 + 3] = 0;
+    const x = p % w;
+    const y = (p - x) / w;
+    if (x > 0) pushIfStudio(p - 1);
+    if (x + 1 < w) pushIfStudio(p + 1);
+    if (y > 0) pushIfStudio(p - w);
+    if (y + 1 < h) pushIfStudio(p + w);
+  }
+}
+
 export interface ProcessedVideoActorFrame {
   source: CanvasImageSource;
   width: number;
   height: number;
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
   bottomRatio: number;
+  defaultFacing: 1 | -1;
 }
 
 export function getProcessedVideoActorFrame(
@@ -1738,7 +1883,12 @@ export function getProcessedVideoActorFrame(
       source: vid,
       width: vid.videoWidth,
       height: vid.videoHeight,
+      sx: 0,
+      sy: 0,
+      sw: vid.videoWidth,
+      sh: vid.videoHeight,
       bottomRatio: 0.94,
+      defaultFacing: 1,
     };
   }
 
@@ -1753,14 +1903,29 @@ export function getProcessedVideoActorFrame(
     canvas.height = ch;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) {
-      return { source: vid, width: vid.videoWidth, height: vid.videoHeight, bottomRatio: 0.94 };
+      return {
+        source: vid,
+        width: vid.videoWidth,
+        height: vid.videoHeight,
+        sx: 0,
+        sy: 0,
+        sw: vid.videoWidth,
+        sh: vid.videoHeight,
+        bottomRatio: 0.94,
+        defaultFacing: 1,
+      };
     }
     scratch = {
       canvas,
       ctx,
       lastTime: -1,
       lastMode: mode,
+      sx: 0,
+      sy: 0,
+      sw: cw,
+      sh: ch,
       bottomRatio: 0.94,
+      defaultFacing: 1,
       ready: false,
     };
     videoKeyStateMap.set(vid, scratch);
@@ -1779,7 +1944,12 @@ export function getProcessedVideoActorFrame(
       source: scratch.canvas,
       width: cw,
       height: ch,
+      sx: scratch.sx,
+      sy: scratch.sy,
+      sw: scratch.sw,
+      sh: scratch.sh,
       bottomRatio: scratch.bottomRatio,
+      defaultFacing: scratch.defaultFacing,
     };
   }
 
@@ -1793,14 +1963,26 @@ export function getProcessedVideoActorFrame(
       mode === 'auto' ? detectBorderChromaMode(data, cw, ch) : mode;
 
     if (effectiveMode === 'green') {
+      clearTopLeftCornerWatermark(data, cw, ch);
       applyGreenScreenRemoval(data, cw, ch);
       scratch.ctx.putImageData(imgData, 0, 0);
     } else if (effectiveMode === 'white') {
+      clearTopLeftCornerWatermark(data, cw, ch);
       applyWhiteBorderFloodRemoval(data, cw, ch);
+      scratch.ctx.putImageData(imgData, 0, 0);
+    } else if (effectiveMode === 'studio_grey') {
+      clearTopLeftCornerWatermark(data, cw, ch);
+      applyStudioGreyBackdropRemoval(data, cw, ch);
       scratch.ctx.putImageData(imgData, 0, 0);
     }
 
-    scratch.bottomRatio = measureCanvasBottomRatio(data, cw, ch);
+    const box = measureTightContentBox(data, cw, ch);
+    scratch.sx = box.sx;
+    scratch.sy = box.sy;
+    scratch.sw = box.sw;
+    scratch.sh = box.sh;
+    scratch.bottomRatio = box.bottomRatio;
+    scratch.defaultFacing = box.defaultFacing;
     scratch.lastTime = vid.currentTime;
     scratch.lastMode = mode;
     scratch.ready = true;
@@ -1809,14 +1991,24 @@ export function getProcessedVideoActorFrame(
       source: scratch.canvas,
       width: cw,
       height: ch,
+      sx: scratch.sx,
+      sy: scratch.sy,
+      sw: scratch.sw,
+      sh: scratch.sh,
       bottomRatio: scratch.bottomRatio,
+      defaultFacing: scratch.defaultFacing,
     };
   } catch {
     return {
       source: vid,
       width: vid.videoWidth,
       height: vid.videoHeight,
+      sx: 0,
+      sy: 0,
+      sw: vid.videoWidth,
+      sh: vid.videoHeight,
       bottomRatio: 0.94,
+      defaultFacing: 1,
     };
   }
 }

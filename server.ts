@@ -798,6 +798,15 @@ async function scanFolderAssets(
       if (baseKw.some((w) => ['cow', 'cattle', 'bull'].includes(w))) actorAliasExtra.push('গরু');
       if (baseKw.some((w) => ['goat'].includes(w))) actorAliasExtra.push('ছাগল');
       if (baseKw.some((w) => ['farhan', 'boy'].includes(w))) actorAliasExtra.push('ফারহান');
+      if (baseKw.some((w) => ['charge', 'charging', 'attack', 'butt'].includes(w))) {
+        actorAliasExtra.push('গুঁতো', 'তেড়ে', 'তাড়া', 'রাগ', 'দৌড়', 'run', 'angry');
+      }
+      if (baseKw.some((w) => ['walk', 'walking'].includes(w))) {
+        actorAliasExtra.push('হাঁট', 'হাঁটছে', 'হেঁটে');
+      }
+      if (baseKw.some((w) => ['run', 'running', 'flee'].includes(w))) {
+        actorAliasExtra.push('দৌড়', 'দৌড়াচ্ছে', 'পালা', 'তাড়া');
+      }
       results.push({
         id,
         name: displayName || id,
@@ -1819,9 +1828,9 @@ app.post('/api/generate-video', async (req, res) => {
       [/(হাস|খুশি|আনন্দ|\blaugh|\bsmile|\bhappy)/i, ['laugh', 'laughing', 'smile', 'happy', 'হাস', 'খুশি']],
       [/(কান্না|কাঁদ|\bcry|\bweep)/i, ['cry', 'crying', 'sad', 'কান্না', 'কাঁদ']],
       [/(বস|শুয়ে|বিশ্রাম|\bsit|\blie|\brest)/i, ['sit', 'lie', 'rest', 'বস', 'শুয়ে', 'বিশ্রাম']],
-      [/(দৌড়|পালা|ভাগ|তাড়া|ছুট|\brun|\bflee|\bchas)/i, ['run', 'running', 'flee', 'chase', 'দৌড়', 'পালা', 'তাড়া']],
+      [/(দৌড়|পালা|ভাগ|তাড়া|ছুট|\brun|\bflee|\bchas|\bcharg)/i, ['run', 'running', 'flee', 'chase', 'charge', 'দৌড়', 'পালা', 'তাড়া', 'গুঁতো']],
       [/(লাফ|উড়|\bjump|\bleap|\bfly)/i, ['jump', 'jumping', 'leap', 'fly', 'লাফ', 'উড়']],
-      [/(রাগ|রেগে|গুঁতো|\bangry|\bmad|\bbutt)/i, ['angry', 'mad', 'rage', 'butt', 'রাগ', 'রেগে', 'গুঁতো']],
+      [/(রাগ|রেগে|গুঁতো|তেড়ে|\bangry|\bmad|\bbutt|\bcharg)/i, ['angry', 'mad', 'rage', 'butt', 'charge', 'রাগ', 'রেগে', 'গুঁতো', 'তেড়ে']],
       [/(ভয়|চমক|অবাক|আতঙ্ক|\bscared|\bshock|\bsurpris)/i, ['scared', 'surprised', 'shocked', 'fear', 'ভয়', 'অবাক']],
       [/(খাই|খাচ্ছে|ঘাস|খাবার|\beat|\bgraz)/i, ['eat', 'eating', 'grazing', 'খাই', 'খাচ্ছে', 'ঘাস']],
       [/(কথা|বল|ডাক|হাম্বা|মে-এ্যা|\btalk|\bspeak|\bmoo|\bbleat)/i, ['talk', 'talking', 'moo', 'bleat', 'কথা', 'ডাক']],
