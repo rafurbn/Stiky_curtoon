@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 1280" width="720" height="1280">
+  <defs>
+    <linearGradient id="fsky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="55%" stop-color="#60A5FA"/>
+      <stop offset="100%" stop-color="#DBEAFE"/>
+    </linearGradient>
+  </defs>
+  <rect width="720" height="922" fill="url(#fsky)"/>
+  <circle cx="570" cy="200" r="46" fill="#FEF08A" stroke="#FACC15" stroke-width="4"/>
+  <g fill="#FFFFFF" opacity="0.92">
+    <ellipse cx="210" cy="215" rx="75" ry="26"/>
+    <ellipse cx="265" cy="221" rx="45" ry="18"/>
+    <ellipse cx="430" cy="175" rx="52" ry="20" opacity="0.85"/>
+  </g>
+  <!-- Rolling Green Hills -->
+  <path d="M0 855 Q200 790 420 845 T720 830 L720 922 L0 922 Z" fill="#4ADE80"/>
+  <!-- Distant Trees -->
+  <g stroke="#1E293B" stroke-width="3">
+    <rect x="115" y="795" width="16" height="127" fill="#78350F"/>
+    <circle cx="123" cy="775" r="42" fill="#15803D"/>
+    <circle cx="98" cy="792" r="28" fill="#16A34A"/>
+    <circle cx="148" cy="792" r="28" fill="#22C55E"/>
+  </g>
+  <!-- Wooden Pasture Fence -->
+  <g fill="#B45309" stroke="#451A03" stroke-width="3">
+    <rect x="40" y="845" width="14" height="77"/>
+    <rect x="160" y="845" width="14" height="77"/>
+    <rect x="280" y="845" width="14" height="77"/>
+    <rect x="400" y="845" width="14" height="77"/>
+    <rect x="520" y="845" width="14" height="77"/>
+    <rect x="640" y="845" width="14" height="77"/>
+    <rect x="10" y="862" width="700" height="11"/>
+    <rect x="10" y="892" width="700" height="11"/>
+  </g>
+  <!-- Grass Field + Country Dirt Footpath (মাঠের রাস্তা) -->
+  <rect x="0" y="922" width="720" height="358" fill="#16A34A"/>
+  <path d="M0 922 L720 922 L720 956 L0 956 Z" fill="#22C55E"/>
+  <path d="M0 958 Q360 942 720 958 L720 1100 Q360 1084 0 1100 Z" fill="#E7C88B" stroke="#92400E" stroke-width="3"/>
+  <!-- Grass Tufts -->
+  <g stroke="#14532D" stroke-width="3" stroke-linecap="round" fill="none">
+    <path d="M90 938 L82 918 M90 938 L92 914 M90 938 L100 920"/>
+    <path d="M480 940 L472 920 M480 940 L482 916 M480 940 L490 922"/>
+    <path d="M290 1135 L282 1116 M290 1135 L292 1112 M290 1135 L300 1118"/>
+  </g>
+</svg>

@@ -1,0 +1,8 @@
+{
+  "name": "SpriteForge — Walk Cycle Spritesheet Studio",
+  "description": "Convert walk-cycle videos into aligned, transparent PNG spritesheets, JSON texture atlases, and live 2D game animation loops.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
