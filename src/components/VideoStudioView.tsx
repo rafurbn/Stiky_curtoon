@@ -30,6 +30,7 @@ import type {
   SavedRenderedVideo,
   VideoAspectRatio,
   VideoCamera,
+  VideoCharacterState,
   VideoItem,
   VideoMusicStyle,
   VideoRenderStyle,
@@ -176,6 +177,9 @@ export function VideoStudioView({
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [showLipSyncGuide, setShowLipSyncGuide] = useState(false);
+  const showLipSyncGuideRef = useRef(showLipSyncGuide);
+  showLipSyncGuideRef.current = showLipSyncGuide;
 
   // Only essential user choices
   const [creationMode, setCreationMode] = useState<'local_script' | 'custom_script' | 'auto'>(
@@ -308,9 +312,9 @@ export function VideoStudioView({
     canvas.height = dims.height;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      renderVideoFrame(ctx, video, settings, elapsedSec);
+      renderVideoFrame(ctx, video, settings, elapsedSec, false, showLipSyncGuide);
     }
-  }, [video, settings, elapsedSec, isPlaying, assetLoadTick]);
+  }, [video, settings, elapsedSec, isPlaying, assetLoadTick, showLipSyncGuide]);
 
   useEffect(() => {
     const hasCustomAudio = video.scenes.some((sc) =>
@@ -451,7 +455,8 @@ export function VideoStudioView({
             workingVideo,
             settings,
             Math.min(nowElapsed, workingTotalDuration - 0.01),
-            true
+            true,
+            showLipSyncGuideRef.current
           );
         }
       }
@@ -1834,6 +1839,19 @@ export function VideoStudioView({
                       {sc.characters.map((ch, cIdx) => {
                         const recKey = `${sIdx}-${cIdx}`;
                         const isMicOn = recordingKey === recKey;
+                        const updateCharacter = (patch: Partial<VideoCharacterState>) => {
+                          const next = video.scenes.map((item, i) =>
+                            i === sIdx
+                              ? {
+                                  ...item,
+                                  characters: item.characters.map((cc, j) =>
+                                    j === cIdx ? { ...cc, ...patch } : cc
+                                  ),
+                                }
+                              : item
+                          );
+                          onUpdateVideo({ ...video, scenes: next });
+                        };
                         return (
                           <div key={cIdx} className="space-y-1.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2079,6 +2097,90 @@ export function VideoStudioView({
                                       ))}
                                     </select>
                                   )}
+                                </div>
+
+                                <div className="space-y-2 rounded-md border border-slate-200 bg-white p-2">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[11px] font-semibold text-slate-600">
+                                      লিপ-সিঙ্ক মুখ সমন্বয়
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateCharacter({
+                                          lipSyncMouthOffsetX: 0,
+                                          lipSyncMouthOffsetY: 0,
+                                          lipSyncMouthScale: 1,
+                                        })
+                                      }
+                                      className="text-[10px] font-semibold text-blue-700 hover:underline"
+                                    >
+                                      রিসেট
+                                    </button>
+                                  </div>
+                                  <p className="text-[10px] leading-4 text-slate-500">
+                                    প্রিভিউতে সায়ান গাইডটি মুখের জায়গা দেখায়। Y বাড়ালে মুখ নিচে সরে;
+                                    X বদলালে পাশে সরে।
+                                  </p>
+                                  <div className="grid grid-cols-3 gap-2">
+                                    <label className="space-y-1 text-[10px] text-slate-500">
+                                      <span>
+                                        X {(ch.lipSyncMouthOffsetX ?? 0).toFixed(2)}
+                                      </span>
+                                      <input
+                                        aria-label={`${ch.name} লিপ-সিঙ্ক X অবস্থান`}
+                                        type="range"
+                                        min={-0.12}
+                                        max={0.12}
+                                        step={0.005}
+                                        value={ch.lipSyncMouthOffsetX ?? 0}
+                                        onChange={(e) =>
+                                          updateCharacter({
+                                            lipSyncMouthOffsetX: Number(e.target.value),
+                                          })
+                                        }
+                                        className="w-full accent-blue-600"
+                                      />
+                                    </label>
+                                    <label className="space-y-1 text-[10px] text-slate-500">
+                                      <span>
+                                        Y {(ch.lipSyncMouthOffsetY ?? 0).toFixed(2)}
+                                      </span>
+                                      <input
+                                        aria-label={`${ch.name} লিপ-সিঙ্ক Y অবস্থান`}
+                                        type="range"
+                                        min={-0.12}
+                                        max={0.12}
+                                        step={0.005}
+                                        value={ch.lipSyncMouthOffsetY ?? 0}
+                                        onChange={(e) =>
+                                          updateCharacter({
+                                            lipSyncMouthOffsetY: Number(e.target.value),
+                                          })
+                                        }
+                                        className="w-full accent-blue-600"
+                                      />
+                                    </label>
+                                    <label className="space-y-1 text-[10px] text-slate-500">
+                                      <span>
+                                        আকার {(ch.lipSyncMouthScale ?? 1).toFixed(2)}x
+                                      </span>
+                                      <input
+                                        aria-label={`${ch.name} লিপ-সিঙ্ক মুখের আকার`}
+                                        type="range"
+                                        min={0.5}
+                                        max={1.8}
+                                        step={0.05}
+                                        value={ch.lipSyncMouthScale ?? 1}
+                                        onChange={(e) =>
+                                          updateCharacter({
+                                            lipSyncMouthScale: Number(e.target.value),
+                                          })
+                                        }
+                                        className="w-full accent-blue-600"
+                                      />
+                                    </label>
+                                  </div>
                                 </div>
 
                                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -2339,6 +2441,15 @@ export function VideoStudioView({
                 }`}
               />
             </div>
+            <label className="mt-2 inline-flex items-center gap-2 text-xs font-medium text-slate-600">
+              <input
+                type="checkbox"
+                checked={showLipSyncGuide}
+                onChange={(e) => setShowLipSyncGuide(e.target.checked)}
+                className="accent-cyan-600"
+              />
+              প্রিভিউতে লিপ-সিঙ্ক মুখের গাইড দেখান
+            </label>
 
             {/* Scrubber */}
             <input

@@ -4,6 +4,7 @@ import { parseActorAssetManifest } from '../src/lib/actorAssetManifest';
 import {
   findActiveVoiceClip,
   getCustomAudioOffsetSec,
+  getLipSyncMouthSettings,
   getOutroFadeAlpha,
   getPortraitCharacterScale,
   getVoiceClipStartSec,
@@ -116,6 +117,38 @@ test('fades only the final scene to black', () => {
   assert.ok(Math.abs(getOutroFadeAlpha(4, 4, 1, 2) - 1) < 1e-9);
 });
 
+test('keeps per-character lip-sync mouth adjustments bounded and adjustable', () => {
+  assert.deepEqual(getLipSyncMouthSettings({}), {
+    offsetX: 0,
+    offsetY: 0,
+    scale: 1,
+  });
+  assert.deepEqual(
+    getLipSyncMouthSettings({
+      lipSyncMouthOffsetX: 0.06,
+      lipSyncMouthOffsetY: -0.035,
+      lipSyncMouthScale: 1.4,
+    }),
+    {
+      offsetX: 0.06,
+      offsetY: -0.035,
+      scale: 1.4,
+    }
+  );
+  assert.deepEqual(
+    getLipSyncMouthSettings({
+      lipSyncMouthOffsetX: 2,
+      lipSyncMouthOffsetY: -2,
+      lipSyncMouthScale: 4,
+    }),
+    {
+      offsetX: 0.12,
+      offsetY: -0.12,
+      scale: 1.8,
+    }
+  );
+});
+
 test('infers 4x2 and 4x3 grids accurately for uploaded PNG sprite sheets', () => {
   assert.deepEqual(inferSpriteGridDimensions(1024, 512), {
     cols: 4,
@@ -155,6 +188,13 @@ test('maps Bengali phonemes to accurate 8-viseme lip-sync targets', () => {
   assert.equal(roundO.viseme, 'round_o');
   assert.ok((roundO.lipRound || 0) > 0.8);
 
+  const vowelTransitionStart = sampleTextGuidedLipSync('আও', 0.35, 1.0);
+  const vowelTransition = sampleTextGuidedLipSync('আও', 0.45, 1.0);
+  assert.equal(vowelTransitionStart.viseme, 'open_ah');
+  assert.equal(vowelTransition.viseme, 'round_o');
+  assert.ok(vowelTransition.openness < vowelTransitionStart.openness);
+  assert.ok(vowelTransition.openness > roundO.openness);
+
   const shout = sampleTextGuidedLipSync('আ!', 0.5, 1.0);
   assert.equal(shout.viseme, 'wide_shout');
 
@@ -176,6 +216,9 @@ test('maps Bengali phonemes to accurate 8-viseme lip-sync targets', () => {
 
 test('calibrates built-in sprite mouth anchors and skin tones accurately', () => {
   const byId = new Map(BUILTIN_HYBRID_ASSETS.map((a) => [a.id, a]));
+  assert.equal(byId.get('cow_walk_cycle')?.mouthAnchor?.x, 0.2);
+  assert.equal(byId.get('goat_talking')?.mouthAnchor?.x, 0.9);
+  assert.equal(byId.get('farhan_walk_cycle')?.mouthAnchor?.y, 0.222);
   assert.equal(byId.get('cow_walk_cycle')?.mouthAnchor?.skin, '#dc9d97');
   assert.equal(byId.get('goat_talking')?.mouthAnchor?.skin, '#c99b71');
   assert.equal(byId.get('farhan_walk_cycle')?.mouthAnchor?.skin, '#aa7152');

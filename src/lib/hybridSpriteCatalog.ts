@@ -98,7 +98,7 @@ export const BUILTIN_HYBRID_ASSETS: HybridAssetItem[] = [
     frameCount: 8,
     fps: 8,
     defaultFacing: -1,
-    mouthAnchor: { x: 0.224, y: 0.382, widthScale: 0.94, heightScale: 0.94, skin: '#dc9d97' },
+    mouthAnchor: { x: 0.2, y: 0.4, widthScale: 0.84, heightScale: 0.84, skin: '#dc9d97' },
   },
   {
     id: 'cow_run_cycle',
@@ -113,7 +113,7 @@ export const BUILTIN_HYBRID_ASSETS: HybridAssetItem[] = [
     frameCount: 8,
     fps: 10,
     defaultFacing: -1,
-    mouthAnchor: { x: 0.228, y: 0.382, widthScale: 0.94, heightScale: 0.94, skin: '#dc9d97' },
+    mouthAnchor: { x: 0.2, y: 0.4, widthScale: 0.84, heightScale: 0.84, skin: '#dc9d97' },
   },
   {
     id: 'cow_attack_',
@@ -159,7 +159,7 @@ export const BUILTIN_HYBRID_ASSETS: HybridAssetItem[] = [
     frameCount: 8,
     fps: 8,
     defaultFacing: 1,
-    mouthAnchor: { x: 0.848, y: 0.336, widthScale: 0.95, heightScale: 0.95, skin: '#c99b71' },
+    mouthAnchor: { x: 0.9, y: 0.31, widthScale: 0.84, heightScale: 0.84, skin: '#c99b71' },
   },
   {
     id: 'goat_talking',
@@ -174,7 +174,7 @@ export const BUILTIN_HYBRID_ASSETS: HybridAssetItem[] = [
     frameCount: 8,
     fps: 8,
     defaultFacing: 1,
-    mouthAnchor: { x: 0.848, y: 0.336, widthScale: 0.95, heightScale: 0.95, skin: '#c99b71' },
+    mouthAnchor: { x: 0.9, y: 0.31, widthScale: 0.84, heightScale: 0.84, skin: '#c99b71' },
   },
   {
     id: 'goat_angry',
@@ -189,7 +189,7 @@ export const BUILTIN_HYBRID_ASSETS: HybridAssetItem[] = [
     frameCount: 8,
     fps: 8,
     defaultFacing: 1,
-    mouthAnchor: { x: 0.848, y: 0.336, widthScale: 0.95, heightScale: 0.95, skin: '#c99b71' },
+    mouthAnchor: { x: 0.9, y: 0.31, widthScale: 0.84, heightScale: 0.84, skin: '#c99b71' },
   },
   {
     id: 'goat_run',
@@ -204,7 +204,7 @@ export const BUILTIN_HYBRID_ASSETS: HybridAssetItem[] = [
     frameCount: 8,
     fps: 10,
     defaultFacing: 1,
-    mouthAnchor: { x: 0.848, y: 0.336, widthScale: 0.95, heightScale: 0.95, skin: '#c99b71' },
+    mouthAnchor: { x: 0.9, y: 0.31, widthScale: 0.84, heightScale: 0.84, skin: '#c99b71' },
   },
   {
     id: 'goat_scared',
@@ -219,7 +219,7 @@ export const BUILTIN_HYBRID_ASSETS: HybridAssetItem[] = [
     frameCount: 8,
     fps: 8,
     defaultFacing: 1,
-    mouthAnchor: { x: 0.848, y: 0.336, widthScale: 0.95, heightScale: 0.95, skin: '#c99b71' },
+    mouthAnchor: { x: 0.9, y: 0.31, widthScale: 0.84, heightScale: 0.84, skin: '#c99b71' },
   },
   {
     id: 'goat_sit_lie_down',
@@ -250,7 +250,7 @@ export const BUILTIN_HYBRID_ASSETS: HybridAssetItem[] = [
     frameCount: 12,
     fps: 10,
     defaultFacing: 1,
-    mouthAnchor: { x: 0.514, y: 0.208, widthScale: 0.72, heightScale: 0.78, skin: '#aa7152' },
+    mouthAnchor: { x: 0.514, y: 0.222, widthScale: 0.72, heightScale: 0.78, skin: '#aa7152' },
   },
   {
     id: 'farhan_run_cycle',
