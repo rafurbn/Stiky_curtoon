@@ -7,6 +7,26 @@ export interface TimedVoiceClip {
 
 export const DEFAULT_VOICE_CLIP_OFFSET_SEC = 0.2;
 
+export interface LipSyncMouthSettings {
+  offsetX: number;
+  offsetY: number;
+  scale: number;
+}
+
+export function getLipSyncMouthSettings(settings: {
+  lipSyncMouthOffsetX?: number;
+  lipSyncMouthOffsetY?: number;
+  lipSyncMouthScale?: number;
+}): LipSyncMouthSettings {
+  const clamp = (value: number, min: number, max: number, fallback: number) =>
+    Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+  return {
+    offsetX: clamp(settings.lipSyncMouthOffsetX ?? 0, -0.12, 0.12, 0),
+    offsetY: clamp(settings.lipSyncMouthOffsetY ?? 0, -0.12, 0.12, 0),
+    scale: clamp(settings.lipSyncMouthScale ?? 1, 0.5, 1.8, 1),
+  };
+}
+
 export function getVoiceClipStartSec(clip: Pick<TimedVoiceClip, 'offsetInSceneSec'>): number {
   const offset = Number(clip.offsetInSceneSec);
   return Number.isFinite(offset) ? Math.max(0, offset) : DEFAULT_VOICE_CLIP_OFFSET_SEC;

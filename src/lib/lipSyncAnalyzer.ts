@@ -287,45 +287,25 @@ export function sampleTextGuidedLipSync(
 
   const safeDur = Math.max(0.35, durationSec);
   const progress = Math.max(0, Math.min(0.999, tInClip / safeDur));
-  let totalWeight = 0;
-  for (const b of beats) totalWeight += b.weight;
-  if (totalWeight <= 0) return CLOSED_SAMPLE;
-
-  const targetWeight = progress * totalWeight;
-  let acc = 0;
-  let curIdx = 0;
-  let localFrac = 0;
-  for (let i = 0; i < beats.length; i++) {
-    const w = beats[i].weight;
-    if (acc + w >= targetWeight || i === beats.length - 1) {
-      curIdx = i;
-      localFrac = Math.max(0, Math.min(1, (targetWeight - acc) / Math.max(0.01, w)));
-      break;
-    }
-    acc += w;
-  }
-
-  const cur = beats[curIdx];
-  const next = beats[Math.min(beats.length - 1, curIdx + 1)];
-  const blend = localFrac > 0.68 ? (localFrac - 0.68) / 0.32 : 0;
-  const openness = cur.openness * (1 - blend) + next.openness * blend;
-  const width = cur.width * (1 - blend) + next.width * blend;
-  const jawDrop = cur.jawDrop * (1 - blend) + next.jawDrop * blend;
-  const lipRound = cur.lipRound * (1 - blend) + next.lipRound * blend;
-  const active = cur.viseme !== 'closed' || openness > 0.05;
+  const sample = samplePhonemeBeatAtProgress(beats, progress);
+  if (!sample) return CLOSED_SAMPLE;
+  const active = sample.viseme !== 'closed' || sample.openness > 0.05;
 
   return {
-    openness,
-    width,
-    viseme: cur.viseme,
-    jawDrop,
-    lipRound,
-    energy: active ? Math.min(1, 0.35 + openness * 0.65) : 0,
+    openness: sample.openness,
+    width: sample.width,
+    viseme: sample.viseme,
+    jawDrop: sample.jawDrop,
+    lipRound: sample.lipRound,
+    energy: active ? Math.min(1, 0.35 + sample.openness * 0.65) : 0,
     speechActive: active,
   };
 }
 
-function samplePhonemeBeatAtProgress(beats: PhonemeBeat[], progress: number): PhonemeBeat | null {
+function samplePhonemeBeatAtProgress(
+  beats: PhonemeBeat[],
+  progress: number
+): PhonemeBeat | null {
   if (beats.length === 0) return null;
   let totalW = 0;
   for (const b of beats) totalW += b.weight;
@@ -333,10 +313,26 @@ function samplePhonemeBeatAtProgress(beats: PhonemeBeat[], progress: number): Ph
   const target = Math.max(0, Math.min(0.999, progress)) * totalW;
   let acc = 0;
   for (let i = 0; i < beats.length; i++) {
-    acc += beats[i].weight;
-    if (acc >= target || i === beats.length - 1) {
-      return beats[i];
+    const current = beats[i];
+    if (acc + current.weight >= target || i === beats.length - 1) {
+      const localProgress = Math.max(
+        0,
+        Math.min(1, (target - acc) / Math.max(0.01, current.weight))
+      );
+      const next = beats[Math.min(beats.length - 1, i + 1)];
+      const blend = localProgress > 0.68 ? (localProgress - 0.68) / 0.32 : 0;
+      const mix = (from: number, to: number) => from * (1 - blend) + to * blend;
+      return {
+        ...current,
+        viseme: blend >= 0.5 ? next.viseme : current.viseme,
+        openness: mix(current.openness, next.openness),
+        width: mix(current.width, next.width),
+        jawDrop: mix(current.jawDrop, next.jawDrop),
+        lipRound: mix(current.lipRound, next.lipRound),
+        isClosure: blend >= 0.5 ? next.isClosure : current.isClosure,
+      };
     }
+    acc += current.weight;
   }
   return beats[beats.length - 1];
 }
