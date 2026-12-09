@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseActorAssetManifest } from '../src/lib/actorAssetManifest';
 import {
+  findActiveVoiceClip,
+  getCustomAudioOffsetSec,
+  getOutroFadeAlpha,
   getPortraitCharacterScale,
+  getVoiceClipStartSec,
   shouldRenderSceneCaption,
 } from '../src/lib/videoComposition';
 import {
@@ -80,11 +84,36 @@ test('suppresses duplicated dialogue captions but keeps distinct scene labels', 
 });
 
 test('scales portrait actors by stage occupancy without changing square or split-screen scenes', () => {
-  assert.equal(getPortraitCharacterScale(720, 1280, 1, false), 1.4);
-  assert.equal(getPortraitCharacterScale(720, 1280, 2, false), 1.24);
-  assert.equal(getPortraitCharacterScale(720, 1280, 3, false), 1);
+  assert.equal(getPortraitCharacterScale(720, 1280, 1, false), 1.25);
+  assert.equal(getPortraitCharacterScale(720, 1280, 2, false), 0.94);
+  assert.equal(getPortraitCharacterScale(720, 1280, 3, false), 0.82);
   assert.equal(getPortraitCharacterScale(720, 720, 1, false), 1);
   assert.equal(getPortraitCharacterScale(720, 1280, 2, true), 1);
+});
+
+test('uses exact voice clip windows and keeps pauses without an active speaker', () => {
+  const clips = [
+    { sceneIndex: 0, charIndex: 0, offsetInSceneSec: 0.2, durationSec: 1.1 },
+    { sceneIndex: 0, charIndex: 1, offsetInSceneSec: 1.65, durationSec: 0.8 },
+  ];
+
+  assert.equal(findActiveVoiceClip(clips, 0, 0.19), null);
+  assert.equal(findActiveVoiceClip(clips, 0, 0.2)?.charIndex, 0);
+  assert.equal(findActiveVoiceClip(clips, 0, 1.3), null);
+  assert.equal(findActiveVoiceClip(clips, 0, 1.65)?.charIndex, 1);
+  assert.equal(findActiveVoiceClip(clips, 0, 2.45), null);
+  assert.equal(findActiveVoiceClip(clips, 1, 1.8), null);
+
+  assert.equal(getCustomAudioOffsetSec(4, 0), 0.12);
+  assert.equal(getCustomAudioOffsetSec(4, 1), 1.68);
+  assert.equal(getVoiceClipStartSec({ offsetInSceneSec: Number.NaN }), 0.2);
+});
+
+test('fades only the final scene to black', () => {
+  assert.equal(getOutroFadeAlpha(3.5, 4, 0, 2), 0);
+  assert.equal(getOutroFadeAlpha(3.5, 4, 1, 2), 0);
+  assert.ok(Math.abs(getOutroFadeAlpha(3.8, 4, 1, 2) - 0.5) < 1e-9);
+  assert.ok(Math.abs(getOutroFadeAlpha(4, 4, 1, 2) - 1) < 1e-9);
 });
 
 test('infers 4x2 and 4x3 grids accurately for uploaded PNG sprite sheets', () => {
@@ -140,6 +169,9 @@ test('maps Bengali phonemes to accurate 8-viseme lip-sync targets', () => {
   const fvSample = sampleTextGuidedLipSync('ফস', 0.1, 1.0);
   assert.equal(fvSample.viseme, 'fv');
   assert.equal(fvSample.speechActive, true);
+
+  assert.equal(sampleTextGuidedLipSync('ফ', 0.5, 1.0).viseme, 'fv');
+  assert.equal(sampleTextGuidedLipSync('স', 0.5, 1.0).viseme, 'consonant');
 });
 
 test('calibrates built-in sprite mouth anchors and skin tones accurately', () => {
