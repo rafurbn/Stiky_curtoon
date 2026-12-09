@@ -11,6 +11,7 @@ import type {
 } from '../types/comic';
 import { startVideoAudioSession } from './videoAudioEngine';
 import {
+  getAnalyzedLipSyncDuration,
   prepareLipSyncForScript,
   sampleCharacterLipSync,
   type LipSyncSample,
@@ -24,7 +25,12 @@ import {
   interpolateCharacterKeyframes,
 } from './keyframeRigRenderer';
 import {
+  findActiveVoiceClip,
+  getCustomAudioOffsetSec,
+  getOutroFadeAlpha,
   getPortraitCharacterScale,
+  getVoiceClipDurationSec,
+  getVoiceClipStartSec,
   shouldRenderSceneCaption,
 } from './videoComposition';
 import {
@@ -36,6 +42,7 @@ import {
   loadImageFromUrl,
   preloadScriptAssets,
   refreshAssetCatalog,
+  resolveAssetUrlWithBackup,
   resolveSpriteAssetForCharacter,
 } from './hybridSpriteCatalog';
 
@@ -163,20 +170,59 @@ function getActiveSpeakerInScene(
     : [];
 
   if (clips.length > 0) {
-    for (const clip of clips) {
-      const start = clip.offsetInSceneSec ?? 0.2;
-      const end = start + Math.max(0.8, clip.durationSec);
-      if (localT >= start && localT <= end + 0.15) {
-        return { charIndex: clip.charIndex, speech: clip.text };
+    const activeClip = findActiveVoiceClip(clips, sceneIndex, localT);
+    if (activeClip && scene.characters[activeClip.charIndex]) {
+      return { charIndex: activeClip.charIndex, speech: activeClip.text };
+    }
+
+    for (let charIndex = 0; charIndex < scene.characters.length; charIndex++) {
+      const char = scene.characters[charIndex];
+      const customSrc =
+        char.customAudioDataUrl ||
+        resolveAssetUrlWithBackup(char.customAudioUrl, char.customAudioAssetId);
+      if (!customSrc) continue;
+
+      const duration = getAnalyzedLipSyncDuration(
+        customSrc,
+        sceneIndex,
+        charIndex,
+        char.speech || ''
+      );
+      if (duration === undefined) continue;
+      const start = getCustomAudioOffsetSec(scene.durationSec, charIndex);
+      if (localT >= start && localT < start + duration) {
+        return { charIndex, speech: char.speech || '' };
       }
     }
-    // Outside active clip window, check if near any clip
-    const first = clips[0];
-    if (localT < (first.offsetInSceneSec ?? 0.2)) {
-      return { charIndex: first.charIndex, speech: first.text };
+
+    return null;
+  }
+
+  if (
+    scene.characters.some(
+      (char) => char.customAudioDataUrl || char.customAudioUrl || char.customAudioAssetId
+    )
+  ) {
+    for (let charIndex = 0; charIndex < scene.characters.length; charIndex++) {
+      const char = scene.characters[charIndex];
+      const customSrc =
+        char.customAudioDataUrl ||
+        resolveAssetUrlWithBackup(char.customAudioUrl, char.customAudioAssetId);
+      if (!customSrc) continue;
+
+      const duration = getAnalyzedLipSyncDuration(
+        customSrc,
+        sceneIndex,
+        charIndex,
+        char.speech || ''
+      );
+      if (duration === undefined) continue;
+      const start = getCustomAudioOffsetSec(scene.durationSec, charIndex);
+      if (localT >= start && localT < start + duration) {
+        return { charIndex, speech: char.speech || '' };
+      }
     }
-    const last = clips[clips.length - 1];
-    return { charIndex: last.charIndex, speech: last.text };
+    return null;
   }
 
   const speakingChars = scene.characters
@@ -1465,8 +1511,9 @@ export function renderVideoFrame(
       defaultFacing = -1;
     }
 
-    const isSpeaking = activeSpeaker?.charIndex === idx;
-    const lip = sampleCharacterLipSync(script, sceneIndex, idx, localT, isSpeaking);
+    const isActiveSpeaker = activeSpeaker?.charIndex === idx;
+    const lip = sampleCharacterLipSync(script, sceneIndex, idx, localT, isActiveSpeaker);
+    const isSpeaking = isActiveSpeaker || Boolean(lip.speechActive);
     let rigPose =
       char.action !== 'dramatic_closeup'
         ? interpolateCharacterKeyframes(char, tNorm, defaultXNorm, defaultFacing)
@@ -1723,14 +1770,31 @@ export function renderVideoFrame(
         : '700 27px "Hind Siliguri", "Plus Jakarta Sans", sans-serif';
 
     // Estimate active word index synced to voice clip timeline
-    const activeClips = Array.isArray(script.voiceClips)
-      ? script.voiceClips.filter(
-          (c) => c.sceneIndex === sceneIndex && c.charIndex === activeSpeaker.charIndex
-        )
-      : [];
-    const activeClip = activeClips[0];
-    const clipStart = activeClip?.offsetInSceneSec ?? 0.22;
-    const clipDur = Math.max(0.6, activeClip?.durationSec ?? Math.max(1.2, scene.durationSec - clipStart));
+    const activeClip = Array.isArray(script.voiceClips)
+      ? findActiveVoiceClip(script.voiceClips, sceneIndex, localT)
+      : null;
+    const matchingClip =
+      activeClip?.charIndex === activeSpeaker.charIndex ? activeClip : null;
+    const activeCharacter = scene.characters[activeSpeaker.charIndex];
+    const customAudioSrc =
+      activeCharacter?.customAudioDataUrl ||
+      resolveAssetUrlWithBackup(
+        activeCharacter?.customAudioUrl,
+        activeCharacter?.customAudioAssetId
+      );
+    const clipStart = matchingClip
+      ? getVoiceClipStartSec(matchingClip)
+      : getCustomAudioOffsetSec(scene.durationSec, activeSpeaker.charIndex);
+    const clipDur = matchingClip
+      ? getVoiceClipDurationSec(matchingClip)
+      : customAudioSrc
+        ? getAnalyzedLipSyncDuration(
+            customAudioSrc,
+            sceneIndex,
+            activeSpeaker.charIndex,
+            activeCharacter?.speech || ''
+          ) ?? Math.max(0.01, scene.durationSec - clipStart)
+        : Math.max(0.01, scene.durationSec - clipStart);
     const speechProgress = Math.max(0, Math.min(0.999, (localT - clipStart) / clipDur));
     const speakerPrefix = activeSpeakerCharacter ? `${activeSpeakerCharacter.name}:` : '';
     const speechWords = activeSpeaker.speech.trim().split(/\s+/).filter(Boolean);
@@ -1797,6 +1861,20 @@ export function renderVideoFrame(
         cursorX += ctx.measureText(word).width + spaceW;
       });
     });
+    ctx.restore();
+  }
+
+  const outroFadeAlpha = getOutroFadeAlpha(
+    localT,
+    scene.durationSec,
+    sceneIndex,
+    script.scenes.length
+  );
+  if (outroFadeAlpha > 0) {
+    ctx.save();
+    ctx.globalAlpha = outroFadeAlpha;
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, w, h);
     ctx.restore();
   }
 }

@@ -127,16 +127,16 @@ export function drawAnimatedMouth(
       ctx.stroke();
     } else if (viseme === 'fv') {
       // Labiodental (F / V / S): upper teeth tucked gently onto lower lip
-      const h = Math.max(4.5, ry * 0.56);
+      const h = Math.max(3.2, ry * 0.42);
       ctx.fillStyle = '#3F0A16';
       ctx.beginPath();
-      ctx.roundRect(mx - rx * 0.86, my - h * 0.42, rx * 1.72, h, Math.min(3, h * 0.4));
+      ctx.roundRect(mx - rx * 0.72, my - h * 0.35, rx * 1.44, h, Math.min(3, h * 0.4));
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = '#FFFDF9';
       ctx.beginPath();
-      ctx.roundRect(mx - rx * 0.74, my - h * 0.36, rx * 1.48, Math.max(2.4, h * 0.52), 1.5);
+      ctx.roundRect(mx - rx * 0.5, my - h * 0.3, rx, Math.max(1.4, h * 0.34), 1.2);
       ctx.fill();
     } else if (viseme === 'wide_shout') {
       const h = Math.max(6.8, ry * 1.12);
@@ -182,17 +182,16 @@ export function drawAnimatedMouth(
       ctx.ellipse(mx, my + 1.0 + oRy * 0.42, oRx * 0.5, Math.max(1.8, oRy * 0.25), 0, 0, Math.PI * 2);
       ctx.fill();
     } else if (viseme === 'consonant') {
-      const h = Math.max(4.4, ry * 0.66);
-      ctx.fillStyle = '#FFFDF9';
+      const h = Math.max(3.2, ry * 0.48);
+      ctx.fillStyle = '#3F0A16';
       ctx.beginPath();
-      ctx.roundRect(mx - rx * 0.88, my - h * 0.44, rx * 1.76, h, Math.min(3.5, h * 0.45));
+      ctx.roundRect(mx - rx * 0.68, my - h * 0.38, rx * 1.36, h, Math.min(3, h * 0.4));
       ctx.fill();
       ctx.stroke();
-      ctx.lineWidth = Math.max(1.1, strokeW * 0.6);
+      ctx.fillStyle = '#FFFDF9';
       ctx.beginPath();
-      ctx.moveTo(mx - rx * 0.72, my);
-      ctx.lineTo(mx + rx * 0.72, my);
-      ctx.stroke();
+      ctx.roundRect(mx - rx * 0.4, my - h * 0.32, rx * 0.8, Math.max(1.2, h * 0.24), 1);
+      ctx.fill();
     } else {
       // mid_vowel (E / I / EE)
       const h = Math.max(4.2, ry * 0.78);

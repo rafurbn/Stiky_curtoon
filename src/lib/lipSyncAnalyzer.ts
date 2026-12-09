@@ -1,5 +1,6 @@
 import type { VideoScript } from '../types/comic';
 import { getAudioBackupDataUrl, resolveAssetUrlWithBackup } from './hybridSpriteCatalog';
+import { getCustomAudioOffsetSec, getVoiceClipStartSec } from './videoComposition';
 
 export type MouthViseme =
   | 'closed'
@@ -193,8 +194,8 @@ function charToPhonemeBeat(ch: string, prevWasVirama: boolean): PhonemeBeat | nu
       isClosure: true,
     };
   }
-  // Labiodental / crisp fricatives (ফ শ ষ স চ ছ জ ঝ f v s z)
-  if ('ফসশষচছজঝfvszFVSZ'.includes(ch)) {
+  // Labiodentals (ফ, f, v); other Bengali consonants use the general consonant shape.
+  if ('ফfvFV'.includes(ch)) {
     return {
       viseme: 'fv',
       openness: 0.25,
@@ -544,7 +545,7 @@ async function analyzeAudioDataUrl(
             width = 0.94;
             jawDrop = 0.1;
             lipRound = 0.18;
-          } else if ((fricRatio > 0.29 || zcr > 0.22) && energy < 0.42) {
+          } else if (viseme === 'fv' && (fricRatio > 0.29 || zcr > 0.22) && energy < 0.42) {
             viseme = 'fv';
             width = 1.08;
             jawDrop = energy * 0.48;
@@ -693,6 +694,16 @@ export async function prepareLipSyncForScript(script: VideoScript): Promise<void
   await Promise.all(tasks);
 }
 
+export function getAnalyzedLipSyncDuration(
+  audioDataUrl: string,
+  sceneIndex: number,
+  charIndex: number,
+  hintText = ''
+): number | undefined {
+  return analyzedCache.get(cacheKeyForClip(audioDataUrl, sceneIndex, charIndex, hintText))
+    ?.durationSec;
+}
+
 export function sampleCharacterLipSync(
   script: VideoScript,
   sceneIndex: number,
@@ -712,7 +723,7 @@ export function sampleCharacterLipSync(
     const key = cacheKeyForClip(customSrc, sceneIndex, charIndex, spokenText);
     const analyzed = analyzedCache.get(key);
     const sceneDur = Math.max(1.5, scene?.durationSec || 4);
-    const offset = charIndex === 0 ? 0.12 : Math.min(sceneDur * 0.42, 1.8);
+    const offset = getCustomAudioOffsetSec(sceneDur, charIndex);
     const tInClip = localT - offset;
     if (analyzed && tInClip >= 0 && tInClip <= analyzed.durationSec) {
       const idx = Math.min(
@@ -739,7 +750,7 @@ export function sampleCharacterLipSync(
     const clipText = (clip.text || spokenText).trim();
     const key = cacheKeyForClip(clip.audioDataUrl, sceneIndex, charIndex, clipText);
     const analyzed = analyzedCache.get(key);
-    const start = clip.offsetInSceneSec ?? 0.25;
+    const start = getVoiceClipStartSec(clip);
     const tInClip = localT - start;
 
     if (analyzed) {
