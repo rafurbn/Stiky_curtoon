@@ -1429,7 +1429,9 @@ export function renderVideoFrame(
   const { scene, sceneIndex, localT } = getSceneAtTime(script, elapsedSec);
   const renderStyle = script.renderStyle || 'stick_meme';
   const isStick = renderStyle === 'stick_meme';
-  const groundY = Math.round(h * 0.72);
+  const groundY = Math.round(
+    h * (scene.characters.length === 3 && h > w ? 0.76 : 0.72)
+  );
   const tNorm = Math.max(0, Math.min(1, localT / Math.max(0.5, scene.durationSec)));
 
   // Always paint clean canvas base so camera transforms can never leave edge smear from previous frames
@@ -1595,6 +1597,20 @@ export function renderVideoFrame(
     } else if (scene.characters.length === 2) {
       defaultXNorm = char.side === 'left' ? 0.28 : 0.72;
       defaultFacing = char.side === 'left' ? 1 : -1;
+    } else if (scene.characters.length === 3) {
+      if (char.id === 'farhan') {
+        defaultXNorm = 0.22;
+        defaultFacing = 1;
+      } else if (char.id === 'cow') {
+        defaultXNorm = 0.50;
+        defaultFacing = -1;
+      } else if (char.id === 'goat') {
+        defaultXNorm = 0.78;
+        defaultFacing = -1;
+      } else {
+        defaultXNorm = char.side === 'left' ? 0.22 : char.side === 'right' ? 0.78 : 0.50;
+        defaultFacing = char.side === 'left' ? 1 : -1;
+      }
     } else if (char.prop === 'door_closed') {
       defaultXNorm = 0.34;
       defaultFacing = 1;
@@ -1655,6 +1671,14 @@ export function renderVideoFrame(
         x: actionEvent.startX + (actionEvent.endX - actionEvent.startX) * progress,
         isMoving: true,
       };
+    }
+
+    if (
+      rigPose &&
+      scene.characters.length === 3 &&
+      !(/\b(walk|run)\b/.test(String(renderChar.action || '').toLowerCase()))
+    ) {
+      rigPose = { ...rigPose, x: defaultXNorm };
     }
 
     // Keep static speaking character visible on stage unless entering/exiting/rolling offscreen

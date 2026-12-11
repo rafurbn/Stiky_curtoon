@@ -96,5 +96,5 @@ export function getPortraitCharacterScale(
   if (height <= width || splitScreen) return 1;
   if (characterCount <= 1) return 1.25;
   if (characterCount === 2) return 0.94;
-  return 0.82;
+  return 0.96;
 }

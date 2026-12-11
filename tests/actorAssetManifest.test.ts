@@ -162,7 +162,7 @@ test('suppresses duplicated dialogue captions but keeps distinct scene labels', 
 test('scales portrait actors by stage occupancy without changing square or split-screen scenes', () => {
   assert.equal(getPortraitCharacterScale(720, 1280, 1, false), 1.25);
   assert.equal(getPortraitCharacterScale(720, 1280, 2, false), 0.94);
-  assert.equal(getPortraitCharacterScale(720, 1280, 3, false), 0.82);
+  assert.equal(getPortraitCharacterScale(720, 1280, 3, false), 0.96);
   assert.equal(getPortraitCharacterScale(720, 720, 1, false), 1);
   assert.equal(getPortraitCharacterScale(720, 1280, 2, true), 1);
 });
