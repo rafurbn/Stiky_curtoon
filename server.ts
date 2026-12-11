@@ -26,7 +26,13 @@ import {
   enforceSceneContinuity,
   splitCompoundActorClauses,
 } from './src/lib/sceneLayoutSanitizer';
-import { createVideoTimelineEvents } from './src/lib/videoTimeline';
+import {
+  createVideoTimelineEvents,
+  deduplicateDialogueEntries,
+  deduplicateDirectorTimelineDialogue,
+  getDialogueStartTimeAfterActions,
+  VOICE_BEAT_BUFFER_SEC,
+} from './src/lib/videoTimeline';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2515,7 +2521,8 @@ app.post('/api/generate-video', async (req, res) => {
         const actionSource = parsedLine.hasSpeakerPrefix ? stageLow : beatLow;
         const walkRegex = /(হাঁট|হেঁটে|হেটে|এগিয়ে|যা[চছ]্ছ|এলো|আস[েল]|চলে|\bwalk)/;
         const chaseRegex =
-          /(তাড়া|দৌড়ানি|দৌড়ে\s*(?:পালা|যা|আস|গেল)|পালা|ভাগ|আক্রমণ|গুঁতো|\bchas(?:e|es|ing)\b|\brun(?:ning)?\b|\bflee)/;
+          /(তাড়া|দৌড়ানি|দৌড়ে\s*(?:পালা|যা|আস|গেল)|পালা|ভাগ|আক্রমণ|গুঁতো|গুতো|\bchas(?:e|es|ing)\b|\brun(?:ning)?\b|\bflee)/;
+        const approachRegex = /(কাছে|দিকে|সামনে|approach|toward|towards|meet|join)/i;
         const grazingRegex = /(ঘাস|খা[ইচছ]্?ছ|\beat|\bgraz)/;
         const jumpRegex = /(লাফ|ঝাঁপ|উড়|উপরে|গাছে|\bjump|\bleap|\bfly)/;
         const fallRegex = /(পড়ে\s*গেল|আছাড়|ধপাস|উল্টে|\bfall|\btrip)/;
@@ -2550,14 +2557,14 @@ app.post('/api/generate-video', async (req, res) => {
           if (!beatHasChase || stageActors.length < 2) return null;
           const actPat = '(?:ফারহান|গরু|ছাগল|farhan|cow|goat)';
           const matchTarget = actionSource.match(
-            new RegExp(`(${actPat}).{0,35}?(?:(${actPat})(?:কে|টিকে|টাকে)?).{0,25}?(?:তাড়া|দৌড়ানি|গুঁতো|ধাক্কা|আক্রমণ|chas|attack)`)
+            new RegExp(`(${actPat}).{0,35}?(?:(${actPat})(?:কে|টিকে|টাকে)?).{0,25}?(?:তাড়া|দৌড়ানি|গুঁতো|গুতো|ধাক্কা|আক্রমণ|chas|attack)`)
           );
           if (matchTarget) {
             const chaser = tryResolveActorId(matchTarget[1]);
             const target = tryResolveActorId(matchTarget[2]);
             if (chaser && target && chaser !== target) return { chaser, target };
           }
-          const explicitPursuit = /(তাড়া|দৌড়ানি|গুঁতো|ধাক্কা|আক্রমণ|\bchas(?:e|es|ing)?\b|\battack)/.test(
+          const explicitPursuit = /(তাড়া|দৌড়ানি|গুঁতো|গুতো|ধাক্কা|আক্রমণ|\bchas(?:e|es|ing)?\b|\battack)/.test(
             actionSource
           );
           if (!explicitPursuit && beatMentioned.length <= 1) {
@@ -2631,7 +2638,7 @@ app.post('/api/generate-video', async (req, res) => {
           const isBystanderDuringChase = Boolean(chasePair && !isChaser && !isFleeTarget);
           const actorHasWalk = isBystanderDuringChase
             ? hasSpecificClause && walkRegex.test(actorClause)
-            : walkRegex.test(actorClause);
+            : walkRegex.test(actorClause) || (actorId === primarySubject && beatHasWalk);
           const actorHasChase = isBystanderDuringChase
             ? hasSpecificClause && chaseRegex.test(actorClause)
             : chaseRegex.test(actorClause);
@@ -2682,12 +2689,22 @@ app.post('/api/generate-video', async (req, res) => {
 
           if (chasePair && (isChaser || isFleeTarget)) {
             actorMoving = true;
-            const dir: 1 | -1 = beatHasRightToLeft ? -1 : beatHasLeftToRight ? 1 : 1;
+            const chaserIndex = stageActors.indexOf(chasePair.chaser);
+            const targetIndex = stageActors.indexOf(chasePair.target);
+            const chaserStartX = safeSlots[chaserIndex] ?? baseSlotX;
+            const targetStartX = safeSlots[targetIndex] ?? baseSlotX;
+            const dir: 1 | -1 = beatHasRightToLeft
+              ? -1
+              : beatHasLeftToRight
+                ? 1
+                : targetStartX >= chaserStartX
+                  ? 1
+                  : -1;
             if (isFleeTarget) {
               action = 'flee';
               expression = 'shocked';
               if (actorId === 'farhan') voiceEffect = 'panicked';
-              const x0 = dir > 0 ? 0.42 : 0.58;
+              const x0 = targetStartX;
               const x1 = dir > 0 ? 1.16 : -0.16;
               maxSceneTravel = Math.max(maxSceneTravel, Math.abs(x1 - x0));
               keyframes = [
@@ -2697,15 +2714,20 @@ app.post('/api/generate-video', async (req, res) => {
             } else {
               action = 'chasing';
               expression = 'angry';
-              const x0 = dir > 0 ? -0.02 : 1.02;
-              const x1 = dir > 0 ? 0.76 : 0.24;
+              const x0 = chaserStartX;
+              const x1 = Math.max(-0.16, Math.min(1.16, targetStartX + dir * 0.12));
               maxSceneTravel = Math.max(maxSceneTravel, Math.abs(x1 - x0));
               keyframes = [
                 { t: 0, x: x0, y: 0, facing: dir, scale: Number((stageCharScale * 1.03).toFixed(2)), expression },
                 { t: 1, x: x1, y: 0, facing: dir, scale: Number((stageCharScale * 1.03).toFixed(2)), expression },
               ];
             }
-            actorLastX.set(actorId, dir > 0 ? (isFleeTarget ? 0.75 : 0.32) : isFleeTarget ? 0.25 : 0.68);
+            actorLastX.set(
+              actorId,
+              isFleeTarget
+                ? dir > 0 ? 0.86 : 0.14
+                : Math.max(0.14, Math.min(0.86, targetStartX + dir * 0.12))
+            );
           } else if (isExiting) {
             actorMoving = true;
             const exitDir: 1 | -1 = beatHasRightToLeft ? -1 : baseSlotX < 0.4 ? -1 : 1;
@@ -2789,9 +2811,17 @@ app.post('/api/generate-video', async (req, res) => {
               startX = moveDir < 0 ? Math.max(0.34, Math.min(0.48, baseSlotX)) : Math.min(0.66, Math.max(0.52, baseSlotX));
               endX = moveDir < 0 ? 0.06 : 0.94;
             } else if (stageActors.length >= 2) {
-              // Walk cleanly into this actor's assigned lane without colliding into adjacent companions
-              startX = Math.max(0.05, Math.min(0.95, baseSlotX - moveDir * 0.12));
-              endX = baseSlotX;
+              const approachesAnotherActor = approachRegex.test(`${actorClause} ${actionSource}`);
+              if (approachesAnotherActor) {
+                const targetIdx = stageActors.findIndex((otherId) => otherId !== actorId);
+                const targetX = safeSlots[targetIdx] ?? baseSlotX - moveDir * 0.3;
+                const approachDir: 1 | -1 = targetX >= baseSlotX ? 1 : -1;
+                startX = baseSlotX;
+                endX = Math.max(0.08, Math.min(0.92, targetX - approachDir * 0.24));
+              } else {
+                startX = Math.max(0.05, Math.min(0.95, baseSlotX - moveDir * 0.24));
+                endX = baseSlotX;
+              }
             } else {
               startX = beatHasLeftToRight
                 ? 0.14
@@ -3170,12 +3200,17 @@ Output JSON with:
 - musicStyle: "folk" | "comedy" | "quirky" | "dramatic" | "cinematic_parody" | "none"
 - fbCaption: engaging Facebook Reels caption with 2-3 hashtags
 - scenes: array of 1 to 20 scenes
-- timelineEvents: one or more chronological, scene-relative action events for each featured character in each scene. Use sceneIndex and the character's canonical id; split distinct beats (for example walk, then talk/idle) into separate events. startTime/endTime are seconds relative to that scene; startX/endX must match that action's keyframe movement. Keep events non-overlapping for the same character. dialogueText and audioUrl must be empty strings here; the server recalculates global times and adds the actual TTS clip after synthesis. Never invent audio URLs.
+- timelineEvents: a strict JSON array of chronological scene-relative director beats. Every beat has sceneIndex, startTime, endTime, character ("farhan" | "cow" | "goat"), action ("idle" | "walk" | "run" | "scared_reaction" | "eating" | "angry" | "talking" | "attack" | "sit_lie_down" | "step_back" | "stand_up" | "happy_laugh" | "pointing" | "sit_fall" | "happy"), startX and endX as percentages from -20 to 120, facing ("left" | "right"), and dialogue (Bengali text or an empty string). Use percentage coordinates, not normalized decimals. Give each spoken line its own talking beat and include the exact dialogue to synthesize. Keep events chronological and non-overlapping for the same character. Never invent audio URLs.
 
 DIRECTING RULES:
 - Preserve the user's story and event order. Do not replace a requested interaction with unrelated action.
 - Make characters share a scene and move together when the script says they act together; keep an observer in view for the reaction.
 - A character approaches before speaking, stays present through its response, and returns to idle when its action beat ends.
+- Keep silent walk/run/backstep and other action beats between 1.5 and 2.0 seconds; avoid idle padding. Start dialogue 0.1 seconds after the speaker's last movement/action ends.
+- Use walk or run whenever startX differs from endX, except use step_back for Farhan or the cow when the script calls for stepping backward. Use stand_up only when the goat rises from sitting. Use idle/talking or the requested stationary action when the coordinates are equal. Set facing to the direction the character should look.
+- Every approach or chase must translate: moving beats need distinct startX and endX. For an attack/chase, make the grammatical attacker the chaser (run toward the target) and the named target flee away, preferably ending off-screen at -20 or 120 according to direction.
+- Never repeat the same dialogue line for a character within a scene; give each unique spoken line one talking beat.
+- Use happy_laugh for Farhan laughing, angry for Farhan's angry reaction, pointing for Farhan indicating something, sit_fall when Farhan sits or falls, eating/happy/sit_lie_down for the corresponding cow actions.
 - Use only the canonical actors and spriteAssetIds from the supplied catalog.`;
 
       const response = await generateJsonWithRetryAndFallback({
@@ -3204,14 +3239,30 @@ DIRECTING RULES:
                   character: { type: Type.STRING, enum: ['farhan', 'cow', 'goat'] },
                   action: {
                     type: Type.STRING,
-                    enum: ['idle', 'walk', 'walk_in', 'run', 'talk', 'eat', 'laugh'],
+                    enum: [
+                      'idle',
+                      'walk',
+                      'run',
+                      'scared_reaction',
+                      'eating',
+                      'angry',
+                      'talking',
+                      'attack',
+                      'sit_lie_down',
+                      'step_back',
+                      'stand_up',
+                      'happy_laugh',
+                      'pointing',
+                      'sit_fall',
+                      'happy',
+                    ],
                   },
                   startTime: { type: Type.NUMBER },
                   endTime: { type: Type.NUMBER },
-                  startX: { type: Type.NUMBER },
-                  endX: { type: Type.NUMBER },
-                  dialogueText: { type: Type.STRING },
-                  audioUrl: { type: Type.STRING },
+                  startX: { type: Type.NUMBER, minimum: -20, maximum: 120 },
+                  endX: { type: Type.NUMBER, minimum: -20, maximum: 120 },
+                  facing: { type: Type.STRING, enum: ['left', 'right'] },
+                  dialogue: { type: Type.STRING },
                 },
                 required: [
                   'sceneIndex',
@@ -3221,8 +3272,8 @@ DIRECTING RULES:
                   'endTime',
                   'startX',
                   'endX',
-                  'dialogueText',
-                  'audioUrl',
+                  'facing',
+                  'dialogue',
                 ],
               },
             },
@@ -4301,14 +4352,23 @@ app.post('/api/video/synthesize-voices', async (req, res) => {
     if (!Array.isArray(scenes) || scenes.length === 0) {
       return res.json({ voiceClips: [], scenes, timelineEvents: [] });
     }
-    const directorPlan = Array.isArray(timelineEvents) ? timelineEvents : [];
+    const directorPlan: Record<string, unknown>[] = Array.isArray(timelineEvents)
+      ? timelineEvents.filter(
+          (event): event is Record<string, unknown> =>
+            Boolean(event) &&
+            typeof event === 'object' &&
+            !Array.isArray(event) &&
+            !String((event as Record<string, unknown>).audioUrl || '').trim()
+        )
+      : [];
     const directorSceneOffsets: number[] = [];
     let directorSceneCursor = 0;
     for (const scene of scenes as Array<{ durationSec?: number }>) {
       directorSceneOffsets.push(directorSceneCursor);
       directorSceneCursor += Math.max(1.5, Number(scene.durationSec) || 0);
     }
-    const sceneRelativeDirectorPlan = directorPlan.map((event) => {
+    const sceneRelativeDirectorPlan = deduplicateDirectorTimelineDialogue(
+      directorPlan.map((event) => {
       if (!event || typeof event !== 'object') return event;
       const item = event as Record<string, unknown>;
       const sceneIndex = Number(item.sceneIndex);
@@ -4319,7 +4379,8 @@ app.post('/api/video/synthesize-voices', async (req, res) => {
         startTime: Number(item.startTime) - sceneOffset,
         endTime: Number(item.endTime) - sceneOffset,
       };
-    });
+      })
+    );
     if (voiceEngine === 'none') {
       return res.json({
         voiceClips: [],
@@ -4327,7 +4388,8 @@ app.post('/api/video/synthesize-voices', async (req, res) => {
         timelineEvents: createVideoTimelineEvents(
           scenes as VideoScene[],
           [],
-          sceneRelativeDirectorPlan
+          sceneRelativeDirectorPlan,
+          'normalized'
         ),
       });
     }
@@ -4363,15 +4425,58 @@ app.post('/api/video/synthesize-voices', async (req, res) => {
       };
 
       const chars = Array.isArray(sc.characters) ? sc.characters : [];
-      let sceneCursor = 0.25;
+      const plannedDialogueBeats = sceneRelativeDirectorPlan
+        .filter(
+          (event): event is Record<string, unknown> =>
+            Boolean(event) && typeof event === 'object'
+        )
+        .filter(
+          (event) =>
+            Number(event.sceneIndex) === sIdx &&
+          !String(event.audioUrl || '').trim() &&
+            String(event.dialogueText ?? event.dialogue ?? '').trim().length > 0
+        )
+        .sort((a, b) => Number(a.startTime) - Number(b.startTime))
+        .map((event) => {
+          const characterIndex = chars.findIndex(
+            (character) => character.id === String(event.character || '')
+          );
+          if (characterIndex < 0) {
+            throw new Error(
+              `Director dialogue beat references missing character "${String(event.character || '')}" in scene ${sIdx}.`
+            );
+          }
+          return {
+            charIndex: characterIndex,
+            text: String(event.dialogueText ?? event.dialogue).trim(),
+            startTime: getDialogueStartTimeAfterActions(
+              sceneRelativeDirectorPlan,
+              sIdx,
+              String(event.character || ''),
+              Number(event.startTime),
+              sc.durationSec
+            ),
+          };
+        });
+      const speechEntries = deduplicateDialogueEntries(
+        plannedDialogueBeats.length > 0
+          ? plannedDialogueBeats
+          : chars.map((character, charIndex) => ({
+              charIndex,
+              text: String(character.speech || '').trim(),
+              startTime: Number.NaN,
+            }))
+      );
+      let sceneCursor = 0.1;
 
-      for (let cIdx = 0; cIdx < chars.length; cIdx++) {
+      for (const speechEntry of speechEntries) {
+        const cIdx = speechEntry.charIndex;
         const ch = chars[cIdx];
         if (ch.customAudioDataUrl || ch.customAudioUrl || ch.customAudioAssetId) {
-          sceneCursor += 1.8;
+          sceneCursor += VOICE_BEAT_BUFFER_SEC;
           continue;
         }
-        const rawSpeech = String(ch.speech || '').trim();
+        const rawSpeech = speechEntry.text;
         const cleanSpeech = stripEmojisForTts(rawSpeech);
         if (!cleanSpeech) continue;
 
@@ -4418,6 +4523,10 @@ app.post('/api/video/synthesize-voices', async (req, res) => {
 
         if (synth) {
           const roundedDur = Number(synth.durationSec.toFixed(2));
+          const requestedStart = Number.isFinite(speechEntry.startTime)
+            ? Math.max(0, speechEntry.startTime)
+            : sceneCursor;
+          const clipStart = Math.max(sceneCursor, requestedStart);
           voiceClips.push({
             sceneIndex: sIdx,
             charIndex: cIdx,
@@ -4426,19 +4535,33 @@ app.post('/api/video/synthesize-voices', async (req, res) => {
             text: rawSpeech,
             audioDataUrl: `data:${synth.mime};base64,${synth.buffer.toString('base64')}`,
             durationSec: roundedDur,
-            offsetInSceneSec: Number(sceneCursor.toFixed(2)),
+            offsetInSceneSec: Number(clipStart.toFixed(2)),
             provider: usedProvider,
           });
-          sceneCursor += roundedDur + 0.35;
+          sceneCursor = clipStart + roundedDur + VOICE_BEAT_BUFFER_SEC;
         }
       }
 
-      const hasSpokenClip = chars.some((ch) => Boolean(String(ch.speech || '').trim()));
-      const captionStr = String((sc as Record<string, unknown>).captionTop || '').trim();
-      if (sceneCursor > sc.durationSec) {
-        sc.durationSec = Number((sceneCursor + 0.25).toFixed(1));
-      } else if (hasSpokenClip && !captionStr && sceneCursor + 0.25 < sc.durationSec) {
-        sc.durationSec = Math.max(1.8, Number((sceneCursor + 0.25).toFixed(1)));
+      const hasSpokenClip = voiceClips.some((clip) => clip.sceneIndex === sIdx);
+      if (hasSpokenClip) {
+        const latestSilentActionEnd = sceneRelativeDirectorPlan
+          .filter(
+            (event): event is Record<string, unknown> =>
+              Boolean(event) &&
+              typeof event === 'object' &&
+              Number(event.sceneIndex) === sIdx &&
+              !String(event.audioUrl || '').trim() &&
+              !String(event.dialogueText ?? event.dialogue ?? '').trim() &&
+              !['idle', 'talking'].includes(String(event.action || '').toLowerCase())
+          )
+          .map((event) => Number(event.endTime))
+          .filter(Number.isFinite)
+          .reduce((latest, endTime) => Math.max(latest, endTime), 0);
+        sc.durationSec = Number(
+          Math.max(1.8, sceneCursor, latestSilentActionEnd).toFixed(1)
+        );
+      } else if (sceneCursor > sc.durationSec) {
+        sc.durationSec = Number(sceneCursor.toFixed(1));
       }
     }
 
@@ -4448,7 +4571,8 @@ app.post('/api/video/synthesize-voices', async (req, res) => {
       timelineEvents: createVideoTimelineEvents(
         updatedScenes as unknown as VideoScene[],
         voiceClips as VideoVoiceClip[],
-        sceneRelativeDirectorPlan
+        sceneRelativeDirectorPlan,
+        'normalized'
       ),
     });
   } catch (err) {

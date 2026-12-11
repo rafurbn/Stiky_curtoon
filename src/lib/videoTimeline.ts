@@ -4,9 +4,59 @@ import type {
   VideoTimelineEvent,
   VideoVoiceClip,
 } from '../types/comic';
+import { normalizeDirectorAction } from './actorVideoAssets';
+
+export const VOICE_BEAT_BUFFER_SEC = 0.15;
+export const DIALOGUE_START_DELAY_SEC = 0.1;
+export const SILENT_ACTION_MIN_SEC = 1.5;
+export const SILENT_ACTION_MAX_SEC = 2;
+
+export function getDialogueDeduplicationKey(text: string): string {
+  return text
+    .normalize('NFKC')
+    .toLocaleLowerCase()
+    .replace(/[\s\p{P}\p{S}]/gu, '');
+}
+
+export function deduplicateDialogueEntries<T extends { text: string }>(entries: T[]): T[] {
+  const seen = new Set<string>();
+  return entries.filter((entry) => {
+    const key = getDialogueDeduplicationKey(entry.text);
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function deduplicateDirectorTimelineDialogue(
+  events: Record<string, unknown>[]
+): Record<string, unknown>[] {
+  const seen = new Set<string>();
+  return events.map((event) => {
+    const text = String(event.dialogueText ?? event.dialogue ?? '').trim();
+    const dialogueKey = getDialogueDeduplicationKey(text);
+    if (!dialogueKey) return event;
+
+    const key = `${Number(event.sceneIndex)}:${dialogueKey}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      return event;
+    }
+
+    const action = String(event.action || '').toLowerCase();
+    return {
+      ...event,
+      dialogue: '',
+      dialogueText: '',
+      ...(action === 'talk' || action === 'talking' || action === 'speak'
+        ? { action: 'idle' }
+        : {}),
+    };
+  });
 }
 
 function defaultX(scene: VideoScene, charIndex: number): number {
@@ -38,19 +88,65 @@ function positionAt(charKeyframes: CharacterKeyframe[] | undefined, t: number, f
 
 function actionForTimeline(action: string): string {
   const normalized = action.toLowerCase();
-  if (/(run|দৌড়|পালা|ভাগ)/.test(normalized)) return 'run';
-  if (/(walk|হাঁট|হাট)/.test(normalized)) return 'walk';
-  if (/(eat|graz|খা|চর)/.test(normalized)) return 'eat';
-  if (/(laugh|হাস)/.test(normalized)) return 'laugh';
-  if (/(talk|speak|moo|bleat|কথা|ডাক|হাম্বা)/.test(normalized)) return 'talk';
-  if (!normalized || normalized === 'idle' || normalized === 'stand') return 'idle';
-  return action;
+  if (/(laugh|হাস)/.test(normalized)) return 'happy_laugh';
+  return normalizeDirectorAction(action);
+}
+
+export function getDialogueStartTimeAfterActions(
+  directorPlan: unknown[],
+  sceneIndex: number,
+  characterId: string,
+  requestedStart: number,
+  sceneDuration = Infinity
+): number {
+  const previousActionEnd = directorPlan
+    .filter(
+      (event): event is Record<string, unknown> =>
+        isRecord(event) &&
+        Number(event.sceneIndex) === sceneIndex &&
+        event.character === characterId &&
+        Number(event.startTime) <= requestedStart &&
+        !String(event.audioUrl || '').trim() &&
+        !String(event.dialogueText ?? event.dialogue ?? '').trim() &&
+        !['idle', 'talking'].includes(
+          normalizeDirectorAction(typeof event.action === 'string' ? event.action : undefined)
+        )
+    )
+    .map((event) => {
+      const start = Number(event.startTime);
+      const end = Number(event.endTime);
+      if (!Number.isFinite(start) || !Number.isFinite(end)) return Number.NaN;
+      const duration = Math.max(
+        SILENT_ACTION_MIN_SEC,
+        Math.min(SILENT_ACTION_MAX_SEC, end - start)
+      );
+      return Math.min(sceneDuration, start + duration);
+    })
+    .filter(Number.isFinite)
+    .reduce((latest, endTime) => Math.max(latest, endTime), -Infinity);
+
+  if (Number.isFinite(previousActionEnd)) {
+    return Math.max(0, previousActionEnd) + DIALOGUE_START_DELAY_SEC;
+  }
+  return DIALOGUE_START_DELAY_SEC;
+}
+
+function facingFromEvent(
+  eventFacing: unknown,
+  startX: number,
+  endX: number,
+  character: VideoScene['characters'][number]
+): 'left' | 'right' {
+  if (eventFacing === 'left' || eventFacing === 'right') return eventFacing;
+  if (Math.abs(endX - startX) > 0.001) return endX < startX ? 'left' : 'right';
+  return character.side === 'right' ? 'left' : 'right';
 }
 
 export function createVideoTimelineEvents(
   scenes: VideoScene[],
   voiceClips: VideoVoiceClip[] = [],
-  directorPlan: unknown[] = []
+  directorPlan: unknown[] = [],
+  planCoordinates: 'percent' | 'normalized' = 'percent'
 ): VideoTimelineEvent[] {
   const events: VideoTimelineEvent[] = [];
   const sceneStarts: number[] = [];
@@ -84,6 +180,25 @@ export function createVideoTimelineEvents(
           start: Math.max(0, Math.min(sceneDuration, entry.start)),
           end: Math.max(0, Math.min(sceneDuration, entry.end)),
         }))
+        .map((entry) => {
+          const action = normalizeDirectorAction(
+            typeof entry.event.action === 'string' ? entry.event.action : character.action
+          );
+          const hasDialogue = String(
+            entry.event.dialogueText ?? entry.event.dialogue ?? ''
+          ).trim().length > 0;
+          if (hasDialogue || action === 'idle' || action === 'talking') return entry;
+
+          const duration = entry.end - entry.start;
+          const boundedDuration = Math.max(
+            SILENT_ACTION_MIN_SEC,
+            Math.min(SILENT_ACTION_MAX_SEC, duration)
+          );
+          return {
+            ...entry,
+            end: Math.min(sceneDuration, entry.start + boundedDuration),
+          };
+        })
         .filter((entry) => entry.end > entry.start)
         .sort((a, b) => a.start - b.start);
       let cursor = 0;
@@ -93,7 +208,9 @@ export function createVideoTimelineEvents(
         end: number,
         startX?: number,
         endX?: number,
-        suffix = 'action'
+        suffix = 'action',
+        facing?: unknown,
+        dialogueText = ''
       ) => {
         const xAt = (localTime: number) =>
           positionAt(
@@ -101,6 +218,28 @@ export function createVideoTimelineEvents(
             Math.max(0, Math.min(1, localTime / sceneDuration)),
             fallbackX
           );
+        const coordinateScale = planCoordinates === 'percent' ? 0.01 : 1;
+        const normalizedStartX = Number.isFinite(startX)
+          ? Math.max(-0.2, Math.min(1.2, Number(startX) * coordinateScale))
+          : xAt(start);
+        let normalizedEndX = Number.isFinite(endX)
+          ? Math.max(-0.2, Math.min(1.2, Number(endX) * coordinateScale))
+          : xAt(end);
+        const normalizedAction = normalizeDirectorAction(action);
+        if (
+          ['walk', 'run', 'step_back'].includes(normalizedAction) &&
+          Math.abs(normalizedEndX - normalizedStartX) < 0.02
+        ) {
+          const direction =
+            facing === 'left' || (facing !== 'right' && character.side === 'right') ? -1 : 1;
+          const movedX = Math.max(
+            -0.2,
+            Math.min(1.2, normalizedStartX + direction * 0.18)
+          );
+          if (Math.abs(movedX - normalizedStartX) >= 0.02) {
+            normalizedEndX = movedX;
+          }
+        }
         events.push({
           id: `scene-${sceneIndex}-${character.id}-${suffix}-${events.length}`,
           sceneIndex,
@@ -108,13 +247,10 @@ export function createVideoTimelineEvents(
           action: actionForTimeline(action),
           startTime: projectTime + start,
           endTime: projectTime + end,
-          startX: Number.isFinite(startX)
-            ? Math.max(-0.25, Math.min(1.25, Number(startX)))
-            : xAt(start),
-          endX: Number.isFinite(endX)
-            ? Math.max(-0.25, Math.min(1.25, Number(endX)))
-            : xAt(end),
-          dialogueText: '',
+          startX: normalizedStartX,
+          endX: normalizedEndX,
+          facing: facingFromEvent(facing, normalizedStartX, normalizedEndX, character),
+          dialogueText,
           audioUrl: '',
         });
       };
@@ -148,7 +284,13 @@ export function createVideoTimelineEvents(
             end,
             Number(event.startX),
             Number(event.endX),
-            `action-${planIndex}`
+            `action-${planIndex}`,
+            event.facing,
+            typeof event.dialogue === 'string'
+              ? event.dialogue
+              : typeof event.dialogueText === 'string'
+                ? event.dialogueText
+                : ''
           );
           cursor = Math.max(cursor, end);
         });
@@ -180,11 +322,12 @@ export function createVideoTimelineEvents(
       id: `scene-${clip.sceneIndex}-${character.id}-dialogue`,
       sceneIndex: clip.sceneIndex,
       character: character.id,
-      action: 'talk',
+      action: 'talking',
       startTime: dialogueStart,
       endTime: dialogueStart + audioDuration,
       startX: positionAt(character.keyframes, startLocalT, fallbackX),
       endX: positionAt(character.keyframes, endLocalT, fallbackX),
+      facing: character.side === 'right' ? 'left' : 'right',
       dialogueText: clip.text,
       audioUrl: clip.audioDataUrl,
     });
@@ -209,4 +352,15 @@ export function findActiveTimelineEvent(
         currentTime < event.endTime
     ) ?? null
   );
+}
+
+export function getTimelineXAtTime(event: VideoTimelineEvent, currentTime: number): number {
+  const progress = Math.max(
+    0,
+    Math.min(
+      1,
+      (currentTime - event.startTime) / Math.max(0.001, event.endTime - event.startTime)
+    )
+  );
+  return event.startX + (event.endX - event.startX) * progress;
 }

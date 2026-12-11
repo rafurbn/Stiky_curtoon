@@ -54,11 +54,28 @@ must be greater than `0` and at most `2`; `skin` is a six-digit hex color.
 These settings are only needed when the automatic per-frame mouth detection
 does not align well with a particular sheet.
 
+## Built-in transparent actor videos
+
+The renderer uses the generated transparent VP9 WebM clips in
+`public/assets/videos/` for the canonical Farhan, Cow, and Goat actors. The
+actor/action map is maintained in `src/lib/actorVideoAssets.ts`; each clip is
+preloaded before preview/export. Walking and running clips loop only while the
+timeline moves the actor. Idle clips use a subtle breathing loop, and Farhan
+and Cow dialogue use dedicated gesture clips with the audio-driven mouth
+overlay. The additional variations are `farhan_idle`, `farhan_talking`,
+`farhan_step_back`, `cow_idle`, `cow_talking`, `cow_step_back`,
+`goat_idle`, and `goat_stand_up`. Additional 4x2 actor sheets map to
+`farhan_happy_laugh`, `farhan_angry`, `farhan_pointing`, `farhan_sit_fall`,
+`cow_eating`, `cow_happy`, and `cow_sit_lie_down`.
+When a browser cannot decode an actor WebM, Farhan falls back to the matching
+built-in PNG sheet; the renderer avoids drawing an unloaded-image placeholder.
+
 ## Animation timeline events
 
-The director returns scene-relative action beats using canonical actor IDs. The
-backend converts these to absolute project seconds; after voice synthesis it
-adds dialogue events whose end time is the synthesized clip duration:
+Gemini returns a strict `timelineEvents` JSON array of scene-relative beats.
+`startX` and `endX` are percentages from `-20` to `120`; the backend converts
+them to normalized canvas coordinates. The renderer interpolates those
+positions linearly and uses `facing` to flip the actor:
 
 ```json
 {
@@ -67,14 +84,22 @@ adds dialogue events whose end time is the synthesized clip duration:
   "action": "walk",
   "startTime": 0,
   "endTime": 2.4,
-  "startX": -0.12,
-  "endX": 0.42,
-  "dialogueText": "",
-  "audioUrl": ""
+  "startX": -12,
+  "endX": 42,
+  "facing": "right",
+  "dialogue": ""
 }
 ```
 
-Action times in Gemini's response are seconds from the beginning of that
-scene. Synthesized dialogue events use absolute project times and carry the
-clip URL and exact audio duration. Keep action beats for the same actor
-chronological and non-overlapping.
+Supported actions are `idle`, `walk`, `run`, `scared_reaction`, `eating`,
+`angry`, `talking`, `attack`, `sit_lie_down`, `step_back`, and `stand_up`.
+The additional sheet actions are `happy_laugh`, `pointing`, `sit_fall`, and
+`happy`.
+`step_back` selects a reverse-walk clip for Farhan and the cow; `stand_up`
+selects the goat's reverse sit/lie-down clip. A non-empty `dialogue`
+requests a TTS clip for that beat. After synthesis, the timeline carries an
+audio-backed dialogue event bounded by the clip's exact duration; the animation
+gets a further `0.15` seconds of visual buffer, without extending the subtitle
+or lip-sync window. Silent actions are kept to 1.5-2.0 seconds, and dialogue
+starts 0.1 seconds after the speaker's preceding action. Keep beats for each
+actor chronological and non-overlapping.

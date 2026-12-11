@@ -21,8 +21,22 @@ import {
   splitCompoundActorClauses,
 } from '../src/lib/sceneLayoutSanitizer';
 import { parseDialogueSpeaker } from '../src/lib/characterDictionary';
+import {
+  getActorSpriteFallbackId,
+  getActorVideoAsset,
+  normalizeDirectorAction,
+} from '../src/lib/actorVideoAssets';
 import { createCompanionWalkKeyframes } from '../src/lib/storyboardMotion';
-import { createVideoTimelineEvents, findActiveTimelineEvent } from '../src/lib/videoTimeline';
+import {
+  deduplicateDialogueEntries,
+  createVideoTimelineEvents,
+  findActiveTimelineEvent,
+  getDialogueStartTimeAfterActions,
+  getTimelineXAtTime,
+  SILENT_ACTION_MIN_SEC,
+  VOICE_BEAT_BUFFER_SEC,
+  deduplicateDirectorTimelineDialogue,
+} from '../src/lib/videoTimeline';
 import type { VideoScene, VideoVoiceClip } from '../src/types/comic';
 
 test('builds a global timeline with speech bounded by the synthesized audio duration', () => {
@@ -63,9 +77,336 @@ test('builds a global timeline with speech bounded by the synthesized audio dura
   const dialogue = events.find((event) => event.dialogueText);
   assert.equal(dialogue?.startTime, 0.5);
   assert.equal(dialogue?.endTime, 1.75);
+  assert.equal(dialogue && dialogue.endTime + VOICE_BEAT_BUFFER_SEC, 1.9);
   assert.equal(dialogue?.audioUrl, clip.audioDataUrl);
   assert.equal(findActiveTimelineEvent(events, 1.749, 0, true)?.dialogueText, clip.text);
   assert.equal(findActiveTimelineEvent(events, 1.75, 0, true), null);
+});
+
+test('maps director actions to the generated transparent actor videos', () => {
+  assert.equal(getActorVideoAsset('farhan', 'run')?.url, '/assets/videos/farhan_run.webm');
+  assert.equal(getActorSpriteFallbackId('farhan', 'walk'), 'farhan_walk_cycle');
+  assert.equal(getActorSpriteFallbackId('farhan', 'idle'), 'farhan_walk_cycle');
+  assert.equal(getActorSpriteFallbackId('farhan', 'talking'), 'farhan_walk_cycle');
+  assert.equal(getActorSpriteFallbackId('farhan', 'run'), 'farhan_run_cycle');
+  assert.equal(
+    getActorVideoAsset('farhan', 'happy_laugh')?.url,
+    '/assets/videos/farhan_happy_laugh.webm'
+  );
+  assert.equal(getActorVideoAsset('farhan', 'angry')?.url, '/assets/videos/farhan_angry.webm');
+  assert.equal(
+    getActorVideoAsset('farhan', 'pointing')?.url,
+    '/assets/videos/farhan_pointing.webm'
+  );
+  assert.equal(
+    getActorVideoAsset('farhan', 'sit_fall')?.url,
+    '/assets/videos/farhan_sit_fall.webm'
+  );
+  assert.equal(getActorVideoAsset('cow', 'eating')?.url, '/assets/videos/cow_eating.webm');
+  assert.equal(getActorVideoAsset('cow', 'happy')?.url, '/assets/videos/cow_happy.webm');
+  assert.equal(
+    getActorVideoAsset('cow', 'sit_lie_down')?.url,
+    '/assets/videos/cow_sit_lie_down.webm'
+  );
+  assert.equal(
+    getActorVideoAsset('farhan', 'talking')?.url,
+    '/assets/videos/farhan_talking.webm'
+  );
+  assert.equal(getActorVideoAsset('farhan', 'idle')?.url, '/assets/videos/farhan_idle.webm');
+  assert.equal(
+    getActorVideoAsset('farhan', 'step_back')?.url,
+    '/assets/videos/farhan_step_back.webm'
+  );
+  assert.equal(getActorVideoAsset('cow', 'idle')?.url, '/assets/videos/cow_idle.webm');
+  assert.equal(
+    getActorVideoAsset('cow', 'talking')?.url,
+    '/assets/videos/cow_talking.webm'
+  );
+  assert.equal(
+    getActorVideoAsset('cow', 'step_back')?.url,
+    '/assets/videos/cow_step_back.webm'
+  );
+  assert.equal(getActorVideoAsset('goat', 'idle')?.url, '/assets/videos/goat_idle.webm');
+  assert.equal(
+    getActorVideoAsset('goat', 'stand_up')?.url,
+    '/assets/videos/goat_stand_up.webm'
+  );
+  assert.equal(getActorVideoAsset('cow', 'attack')?.url, '/assets/videos/cow_attack.webm');
+  assert.equal(
+    getActorVideoAsset('goat', 'scared_reaction')?.url,
+    '/assets/videos/goat_scared.webm'
+  );
+  assert.equal(
+    getActorVideoAsset('goat', 'sit_lie_down')?.url,
+    '/assets/videos/goat_sit_lie_down.webm'
+  );
+  assert.equal(getActorVideoAsset('farhan', 'walk')?.chromaKey, 'none');
+  assert.equal(normalizeDirectorAction('eating'), 'eating');
+  assert.equal(normalizeDirectorAction('step backwards'), 'step_back');
+  assert.equal(normalizeDirectorAction('stand_up'), 'stand_up');
+  assert.equal(normalizeDirectorAction('laugh'), 'happy_laugh');
+  assert.equal(normalizeDirectorAction('point'), 'pointing');
+  assert.equal(normalizeDirectorAction('happy'), 'happy');
+  assert.equal(normalizeDirectorAction('fall'), 'sit_fall');
+  assert.equal(normalizeDirectorAction('chasing'), 'run');
+  assert.equal(getActorVideoAsset('unknown', 'walk'), undefined);
+});
+
+test('ensures walking beats translate and duplicate dialogue lines are synthesized once', () => {
+  const scene: VideoScene = {
+    sceneIndex: 0,
+    durationSec: 2,
+    theme: 'field',
+    camera: 'wide',
+    sfx: 'none',
+    characters: [
+      {
+        id: 'farhan',
+        name: 'ফারহান',
+        side: 'left',
+        expression: 'happy',
+        action: 'idle',
+        prop: 'none',
+      },
+    ],
+  };
+  const [walk] = createVideoTimelineEvents([scene], [], [
+    {
+      sceneIndex: 0,
+      character: 'farhan',
+      action: 'walk',
+      startTime: 0,
+      endTime: 2,
+      startX: 0.5,
+      endX: 0.5,
+    },
+  ]);
+  assert.notEqual(walk.startX, walk.endX);
+
+  const unique = deduplicateDialogueEntries([
+    { text: 'চল গরু ভাইয়া।', startTime: 0 },
+    { text: 'চল   গরু ভাইয়া!', startTime: 1 },
+    { text: 'হাম্বা', startTime: 2 },
+  ]);
+  assert.deepEqual(unique.map((entry) => entry.startTime), [0, 2]);
+
+  const directorPlan = deduplicateDirectorTimelineDialogue([
+    { sceneIndex: 0, action: 'talking', dialogueText: 'হাম্বা!' },
+    { sceneIndex: 0, action: 'talking', dialogueText: 'হাম্বা' },
+    { sceneIndex: 1, action: 'talking', dialogueText: 'হাম্বা' },
+  ]);
+  assert.deepEqual(
+    directorPlan.map((event) => {
+      if (!event || typeof event !== 'object') return null;
+      const item = event as Record<string, unknown>;
+      return [item.dialogueText, item.action];
+    }),
+    [
+      ['হাম্বা!', 'talking'],
+      ['', 'idle'],
+      ['হাম্বা', 'talking'],
+    ]
+  );
+});
+
+test('compiles director percentage coordinates and facing into normalized timeline events', () => {
+  const scene: VideoScene = {
+    sceneIndex: 0,
+    durationSec: 3,
+    theme: 'feild',
+    camera: 'wide',
+    sfx: 'none',
+    characters: [
+      {
+        id: 'farhan',
+        name: 'ফারহান',
+        side: 'left',
+        expression: 'happy',
+        action: 'idle',
+        prop: 'none',
+      },
+    ],
+  };
+  const events = createVideoTimelineEvents([scene], [], [
+    {
+      sceneIndex: 0,
+      character: 'farhan',
+      action: 'walk',
+      startTime: 0,
+      endTime: 2,
+      startX: -20,
+      endX: 120,
+      facing: 'left',
+      dialogue: '',
+    },
+  ]);
+  const walk = events.find((event) => event.action === 'walk');
+  assert.equal(walk?.startX, -0.2);
+  assert.equal(walk?.endX, 1.2);
+  assert.equal(walk?.facing, 'left');
+  assert.ok(Math.abs((walk ? getTimelineXAtTime(walk, 1) : 0) - 0.5) < 1e-10);
+
+  const normalizedEvents = createVideoTimelineEvents(
+    [scene],
+    [],
+    [
+      {
+        sceneIndex: 0,
+        character: 'farhan',
+        action: 'talking',
+        startTime: 0,
+        endTime: 1,
+        startX: 0.3,
+        endX: 0.3,
+        facing: 'right',
+        dialogueText: 'হ্যালো',
+      },
+    ],
+    'normalized'
+  );
+  const talking = normalizedEvents.find((event) => event.dialogueText === 'হ্যালো');
+  assert.equal(talking?.startX, 0.3);
+  assert.equal(talking?.endX, 0.3);
+  assert.equal(talking?.facing, 'right');
+});
+
+test('preserves new idle, backward-step, and stand-up director actions in the timeline', () => {
+  const scene: VideoScene = {
+    sceneIndex: 0,
+    durationSec: 2,
+    theme: 'field',
+    camera: 'wide',
+    sfx: 'none',
+    characters: [
+      {
+        id: 'farhan',
+        name: 'ফারহান',
+        side: 'left',
+        expression: 'happy',
+        action: 'idle',
+        prop: 'none',
+      },
+      {
+        id: 'goat',
+        name: 'ছাগল',
+        side: 'right',
+        expression: 'happy',
+        action: 'idle',
+        prop: 'none',
+      },
+    ],
+  };
+  const events = createVideoTimelineEvents([scene], [], [
+    {
+      sceneIndex: 0,
+      character: 'farhan',
+      action: 'step_back',
+      startTime: 0,
+      endTime: 1,
+      startX: 60,
+      endX: 40,
+      facing: 'left',
+      dialogue: '',
+    },
+    {
+      sceneIndex: 0,
+      character: 'farhan',
+      action: 'laugh',
+      startTime: 1,
+      endTime: 2,
+      startX: 40,
+      endX: 40,
+      facing: 'left',
+      dialogue: '',
+    },
+    {
+      sceneIndex: 0,
+      character: 'goat',
+      action: 'stand_up',
+      startTime: 0,
+      endTime: 1,
+      startX: 80,
+      endX: 80,
+      facing: 'left',
+      dialogue: '',
+    },
+  ]);
+  assert.equal(events.find((event) => event.character === 'farhan')?.action, 'step_back');
+  assert.ok(
+    events.some((event) => event.character === 'farhan' && event.action === 'happy_laugh')
+  );
+  assert.equal(events.find((event) => event.character === 'goat')?.action, 'stand_up');
+});
+
+test('caps silent action beats and starts dialogue shortly after movement ends', () => {
+  const scene: VideoScene = {
+    sceneIndex: 0,
+    durationSec: 5,
+    theme: 'field',
+    camera: 'wide',
+    sfx: 'none',
+    characters: [
+      {
+        id: 'farhan',
+        name: 'ফারহান',
+        side: 'left',
+        expression: 'happy',
+        action: 'idle',
+        prop: 'none',
+      },
+    ],
+  };
+  const events = createVideoTimelineEvents([scene], [], [
+    {
+      sceneIndex: 0,
+      character: 'farhan',
+      action: 'walk',
+      startTime: 0,
+      endTime: 4,
+      startX: 20,
+      endX: 60,
+      dialogue: '',
+    },
+  ]);
+  const walk = events.find((event) => event.action === 'walk');
+  assert.equal(walk?.endTime, 2);
+  assert.equal(
+    getDialogueStartTimeAfterActions(
+      [
+        {
+          sceneIndex: 0,
+          character: 'farhan',
+          action: 'walk',
+          startTime: 0,
+          endTime: SILENT_ACTION_MIN_SEC,
+          dialogue: '',
+        },
+      ],
+      0,
+      'farhan',
+      4
+    ),
+    1.6
+  );
+  assert.equal(
+    getDialogueStartTimeAfterActions(
+      [
+        {
+          sceneIndex: 0,
+          character: 'farhan',
+          action: 'walk',
+          startTime: 0,
+          endTime: 4,
+          dialogue: '',
+        },
+      ],
+      0,
+      'farhan',
+      4
+    ),
+    2.1
+  );
+  assert.equal(getDialogueStartTimeAfterActions([], 0, 'farhan', 4), 0.1);
 });
 
 test('keeps companion actors side by side while walking in the same direction', () => {

@@ -261,6 +261,7 @@ export interface VideoTimelineEvent {
   endTime: number;
   startX: number;
   endX: number;
+  facing?: 'left' | 'right';
   dialogueText: string;
   audioUrl: string;
 }

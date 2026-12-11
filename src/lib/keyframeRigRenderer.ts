@@ -931,7 +931,8 @@ export function drawVideoActor(
   baseScale = 1,
   lip?: LipSyncSample,
   isSpeakerActive = false,
-  showLipSyncGuide = false
+  showLipSyncGuide = false,
+  clipTime?: number
 ) {
   const dir = pose.facing;
   const vibAmp = pose.vibrate * 5.5;
@@ -949,9 +950,19 @@ export function drawVideoActor(
     /(walk|run|flee|chase|charge|attack|butt|jump|dance|হাঁট|দৌড়|নাচ|তাড়া|পালা|গুঁতো|তেড়ে)/.test(actionStr) ||
     Math.abs(pose.leftLeg.hip) > 12;
   const actuallyMoving = pose.isMoving || actionIndicatesMotion;
-  const shouldPlayLoop = isWalkOrRunClip ? actuallyMoving : true;
+  const isDirectorActorVideo = asset.id.startsWith('actor-video-');
+  const shouldPlayLoop = isWalkOrRunClip
+    ? isDirectorActorVideo
+      ? pose.isMoving
+      : actuallyMoving
+    : true;
 
-  const frame = getProcessedVideoActorFrame(asset, globalT, shouldPlayLoop, isAnimating);
+  const frame = getProcessedVideoActorFrame(
+    asset,
+    clipTime ?? globalT,
+    shouldPlayLoop,
+    isAnimating
+  );
 
   const charKey = `${char.id || ''} ${char.name || ''} ${asset.id || ''}`.toLowerCase();
   const isGoatActor = charKey.includes('goat') || charKey.includes('ছাগল');

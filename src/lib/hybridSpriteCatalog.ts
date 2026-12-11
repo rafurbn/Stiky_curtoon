@@ -9,6 +9,7 @@ import {
   resolveCanonicalCharacterId,
   tryResolveActorId,
 } from './characterDictionary';
+import { getActorSpriteFallbackId, getActorVideoAsset } from './actorVideoAssets';
 import { loadCustomAssetsFromVault, saveCustomAssetToVault } from './videoStorage';
 
 export const BUILTIN_HYBRID_ASSETS: HybridAssetItem[] = [
@@ -1405,6 +1406,27 @@ export async function preloadScriptAssets(script: VideoScript): Promise<void> {
           tasks.push(loadImageFromUrl(actorAsset.url, actorAsset));
         }
       }
+      const actorEvents = script.timelineEvents?.filter(
+        (event) => event.sceneIndex === sc.sceneIndex && event.character === ch.id
+      ) || [];
+      const animationActions = new Set<string>(['idle', ch.action]);
+      if ((ch.speech || '').trim()) animationActions.add('talking');
+      actorEvents.forEach((event) => {
+        const isMoving = Math.abs(event.endX - event.startX) > 0.005;
+        animationActions.add(
+          isMoving ? (event.action === 'run' ? 'run' : 'walk') : event.action
+        );
+        if (event.dialogueText.trim()) animationActions.add('talking');
+      });
+      animationActions.forEach((action) => {
+        const videoAsset = getActorVideoAsset(ch.id, action);
+        if (videoAsset) tasks.push(loadVideoFromUrl(videoAsset.url, videoAsset));
+        const fallbackId = getActorSpriteFallbackId(ch.id, action);
+        const fallbackAsset = fallbackId ? findAssetByIdOrTheme(fallbackId) : undefined;
+        if (fallbackAsset?.url) {
+          tasks.push(loadImageFromUrl(fallbackAsset.url, fallbackAsset));
+        }
+      });
       if (ch.inlineSvg) {
         const key = getInlineSvgDataUrl(ch.inlineSvg);
         if (key && pendingLoads.has(key)) {
@@ -1890,6 +1912,12 @@ export function loadVideoFromUrl(
   return p;
 }
 
+export function getLoadedVideoSync(url: string): HTMLVideoElement | null {
+  const resolved = resolveAssetUrlWithBackup(url) || url;
+  const video = videoCache.get(resolved) || videoCache.get(url);
+  return video && video.readyState >= 2 && video.videoWidth > 0 ? video : null;
+}
+
 function clearTopLeftCornerWatermark(data: Uint8ClampedArray, w: number, h: number) {
   const maxX = Math.min(w, Math.floor(w * 0.22));
   const maxY = Math.min(h, Math.floor(h * 0.065));
@@ -2303,9 +2331,22 @@ export function getProcessedVideoActorFrame(
   }
 
   const dur = Number.isFinite(vid.duration) && vid.duration > 0.08 ? vid.duration : 2.0;
-  if (!shouldPlayLoop) {
+  const isGoatStandUp = asset.id === 'actor-video-goat_stand_up';
+  if (isGoatStandUp) {
+    const targetT = Math.max(0, Math.min(dur, globalT));
+    vid.loop = false;
+    if (Math.abs(vid.currentTime - targetT) > 0.12 && !vid.seeking) {
+      if (!vid.paused) vid.pause();
+      vid.currentTime = targetT;
+    }
+    if (!isAnimating || targetT >= dur - 0.03) {
+      if (!vid.paused) vid.pause();
+    } else if (vid.paused) {
+      vid.play().catch(() => {});
+    }
+  } else if (!shouldPlayLoop) {
     if (!vid.paused) vid.pause();
-    const holdTime = Math.min(0.05, dur * 0.1);
+    const holdTime = 0;
     if (Math.abs(vid.currentTime - holdTime) > 0.08 && !vid.seeking) {
       vid.currentTime = holdTime;
     }

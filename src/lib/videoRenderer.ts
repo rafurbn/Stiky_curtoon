@@ -10,7 +10,11 @@ import type {
   VideoTheme,
 } from '../types/comic';
 import { startVideoAudioSession } from './videoAudioEngine';
-import { findActiveTimelineEvent } from './videoTimeline';
+import {
+  findActiveTimelineEvent,
+  getTimelineXAtTime,
+  VOICE_BEAT_BUFFER_SEC,
+} from './videoTimeline';
 import {
   getAnalyzedLipSyncDuration,
   prepareLipSyncForScript,
@@ -41,6 +45,7 @@ import {
   findAssetByIdOrTheme,
   getLoadedImageSync,
   getLoadedInlineSvgSync,
+  getLoadedVideoSync,
   isVideoAssetFormat,
   loadImageFromUrl,
   preloadScriptAssets,
@@ -48,6 +53,11 @@ import {
   resolveAssetUrlWithBackup,
   resolveSpriteAssetForCharacter,
 } from './hybridSpriteCatalog';
+import {
+  getActorSpriteFallbackId,
+  getActorVideoAsset,
+  normalizeDirectorAction,
+} from './actorVideoAssets';
 
 export interface RenderedVideoResult {
   blob: Blob;
@@ -174,9 +184,11 @@ function getActiveSpeakerInScene(
     .reduce((sum, item) => sum + Math.max(1.5, item.durationSec), 0);
   const currentTime = sceneStart + localT;
   const timelineSpeechEvents = Array.isArray(script.timelineEvents)
-    ? script.timelineEvents.filter((event) => event.dialogueText.trim().length > 0)
+    ? script.timelineEvents.filter(
+        (event) => event.dialogueText.trim().length > 0 && Boolean(event.audioUrl)
+      )
     : [];
-  if (timelineSpeechEvents.length > 0) {
+  if (Array.isArray(script.timelineEvents) && script.timelineEvents.length > 0) {
     const activeEvent = findActiveTimelineEvent(
       timelineSpeechEvents,
       currentTime,
@@ -542,25 +554,10 @@ function drawStickMemeCharacter(
 
   const action = char.action;
 
-  // Dramatic close-up fills center with intense face + speed lines
+  // Dramatic close-up fills center with an intense face
   if (action === 'dramatic_closeup') {
     const cx = baseX;
     const cy = groundY - 250;
-
-    // Radial black ink speed-lines
-    ctx.save();
-    ctx.strokeStyle = 'rgba(17, 24, 39, 0.22)';
-    ctx.lineWidth = 2.5;
-    for (let i = 0; i < 24; i++) {
-      const ang = (i / 24) * Math.PI * 2 + Math.sin(globalT * 6) * 0.04;
-      const r1 = 175 + ((i * 23) % 35);
-      const r2 = 460;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
-      ctx.lineTo(cx + Math.cos(ang) * r2, cy + Math.sin(ang) * r2);
-      ctx.stroke();
-    }
-    ctx.restore();
 
     // Big shoulders + stick neck with subtle speech-loudness shake
     const isAudible = lip.openness > 0.12;
@@ -1232,29 +1229,6 @@ function drawCartoonAtmosphereLayer(
   ctx.restore();
 }
 
-function drawMovingFootDust(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  groundY: number,
-  globalT: number,
-  facing: 1 | -1,
-  isStick: boolean
-) {
-  ctx.save();
-  for (let i = 0; i < 3; i++) {
-    const phase = (globalT * 3.6 + i * 0.33) % 1;
-    const dx = x - facing * (22 + phase * 42 + i * 12);
-    const dy = groundY - 6 - phase * 18 - i * 3;
-    const rad = (7 + i * 3) * (1 - phase * 0.45);
-    ctx.globalAlpha = (1 - phase) * (isStick ? 0.38 : 0.48);
-    ctx.fillStyle = isStick ? '#CBD5E1' : '#F8FAFC';
-    ctx.beginPath();
-    ctx.arc(dx, dy, Math.max(2, rad), 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
 function drawColoredCartoonBackground(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -1461,8 +1435,24 @@ export function renderVideoFrame(
         activeSpeakerCharacter.side === 'right' ? -1 : 1
       )
     : null;
-  const clampedSpeakerFocusX = activeSpeakerPose
-    ? Math.max(w * 0.4, Math.min(w * 0.6, activeSpeakerPose.x * w))
+  const sceneStart = script.scenes
+    .slice(0, sceneIndex)
+    .reduce((sum, item) => sum + Math.max(1.5, item.durationSec), 0);
+  const activeSpeakerMovement = activeSpeakerCharacter
+    ? findActiveTimelineEvent(
+        script.timelineEvents?.filter(
+          (event) => event.character === activeSpeakerCharacter.id && !event.audioUrl
+        ),
+        sceneStart + localT,
+        sceneIndex
+      )
+    : null;
+  const activeSpeakerX = activeSpeakerMovement
+    ? getTimelineXAtTime(activeSpeakerMovement, sceneStart + localT)
+    : activeSpeakerPose?.x;
+  const clampedSpeakerFocusX =
+    activeSpeakerX !== undefined
+      ? Math.max(w * 0.4, Math.min(w * 0.6, activeSpeakerX * w))
     : w * 0.5;
 
   // Camera zoom / shake transforms with smooth eased push-in + subtle Ken Burns drift
@@ -1477,29 +1467,29 @@ export function renderVideoFrame(
   const hasDualStage = scene.characters.length >= 2;
   if (scene.camera === 'zoom_left') {
     targetCamScale = (hasDualStage ? 1.11 : 1.18) + kenBurnsDrift * 0.8;
-    targetFocusX = activeSpeakerPose ? clampedSpeakerFocusX : hasDualStage ? w * 0.46 : w * 0.42;
+    targetFocusX = activeSpeakerX !== undefined ? clampedSpeakerFocusX : hasDualStage ? w * 0.46 : w * 0.42;
     targetFocusY = h * 0.54;
   } else if (scene.camera === 'zoom_right') {
     targetCamScale = (hasDualStage ? 1.11 : 1.18) + kenBurnsDrift * 0.8;
-    targetFocusX = activeSpeakerPose ? clampedSpeakerFocusX : hasDualStage ? w * 0.54 : w * 0.58;
+    targetFocusX = activeSpeakerX !== undefined ? clampedSpeakerFocusX : hasDualStage ? w * 0.54 : w * 0.58;
     targetFocusY = h * 0.54;
   } else if (scene.camera === 'zoom_center') {
     targetCamScale = 1.12 + kenBurnsDrift * 0.8;
-    targetFocusX = activeSpeakerPose ? clampedSpeakerFocusX : w * 0.5;
+    targetFocusX = activeSpeakerX !== undefined ? clampedSpeakerFocusX : w * 0.5;
     targetFocusY = h * 0.54;
   } else if (scene.camera === 'shake') {
     shakeX = Math.sin(elapsedSec * 42) * 8;
     shakeY = Math.cos(elapsedSec * 36) * 6;
   }
   if (
-    activeSpeakerPose &&
+    activeSpeakerX !== undefined &&
     scene.camera !== 'zoom_left' &&
     scene.camera !== 'zoom_right' &&
     scene.camera !== 'zoom_center' &&
     scene.camera !== 'shake'
   ) {
     targetCamScale = 1.045 + kenBurnsDrift * 0.7;
-    targetFocusX = activeSpeakerPose.x * w;
+    targetFocusX = activeSpeakerX * w;
     targetFocusY = h * 0.54;
   }
 
@@ -1622,13 +1612,37 @@ export function renderVideoFrame(
       .slice(0, sceneIndex)
       .reduce((sum, item) => sum + Math.max(1.5, item.durationSec), 0);
     const timelineTime = sceneStart + localT;
+    const characterEvents = script.timelineEvents?.filter(
+      (event) => event.character === char.id
+    ) || [];
     const activeActionEvent = findActiveTimelineEvent(
-      script.timelineEvents?.filter((event) => event.character === char.id && !event.dialogueText),
+      characterEvents.filter((event) => !event.audioUrl),
       timelineTime,
       sceneIndex
     );
     const actionEvent = activeActionEvent;
-    const renderChar = actionEvent ? { ...char, action: actionEvent.action } : char;
+    const actionMoves = Boolean(
+      actionEvent && Math.abs(actionEvent.endX - actionEvent.startX) > 0.005
+    );
+    const plannedAction = normalizeDirectorAction(actionEvent?.action);
+    const speechAnimationEvent = characterEvents.find(
+      (event) =>
+        Boolean(event.audioUrl) &&
+        event.dialogueText.trim().length > 0 &&
+        timelineTime >= event.startTime &&
+        timelineTime < event.endTime + VOICE_BEAT_BUFFER_SEC
+    );
+    const actionDuringSpeech =
+      speechAnimationEvent && !actionMoves
+        ? 'talking'
+        : actionMoves
+          ? plannedAction === 'run'
+            ? 'run'
+            : plannedAction === 'step_back'
+              ? 'step_back'
+              : 'walk'
+          : actionEvent?.action || char.action;
+    const renderChar = { ...char, action: actionDuringSpeech };
     const isActiveSpeaker = activeSpeaker?.charIndex === idx;
     const lip = sampleCharacterLipSync(script, sceneIndex, idx, localT, isActiveSpeaker);
     const isSpeaking = isActiveSpeaker || Boolean(lip.speechActive);
@@ -1651,31 +1665,27 @@ export function renderVideoFrame(
             actionEvent.endX < 0.05 ||
             actionEvent.endX > 0.95)
       );
-
-    if (
-      rigPose &&
-      actionEvent &&
-      /(walk|run)/.test(actionEvent.action) &&
-      Math.abs(actionEvent.endX - actionEvent.startX) > 0.005
-    ) {
-      const progress = Math.max(
-        0,
-        Math.min(
-          1,
-          (timelineTime - actionEvent.startTime) /
-            Math.max(0.001, actionEvent.endTime - actionEvent.startTime)
-        )
-      );
+    if (rigPose && actionEvent) {
       rigPose = {
         ...rigPose,
-        x: actionEvent.startX + (actionEvent.endX - actionEvent.startX) * progress,
-        isMoving: true,
+          x: getTimelineXAtTime(actionEvent, timelineTime),
+        facing: actionEvent.facing
+          ? actionEvent.facing === 'left'
+            ? -1
+            : 1
+          : actionEvent.endX < actionEvent.startX
+            ? -1
+            : actionEvent.endX > actionEvent.startX
+              ? 1
+              : rigPose.facing,
+        isMoving: actionMoves,
       };
     }
 
     if (
       rigPose &&
       scene.characters.length === 3 &&
+      !actionEvent &&
       !(/\b(walk|run)\b/.test(String(renderChar.action || '').toLowerCase()))
     ) {
       rigPose = { ...rigPose, x: defaultXNorm };
@@ -1703,23 +1713,35 @@ export function renderVideoFrame(
     const effectiveYPx = rigPose ? groundY - Math.max(0, rigPose.y) * (h * 0.42) : groundY;
     resolvedCharacterPositions.push({ xNorm: effectiveXNorm, yPx: effectiveYPx });
 
-    const actStr = String(renderChar.action || '').toLowerCase();
-    const isMovingFast =
-      Boolean(rigPose?.isMoving) ||
-      /(run|flee|chase|charge|attack|jump|দৌড়|তাড়া|গুঁতো|লাফ)/.test(actStr);
-    if (isMovingFast && effectiveYPx >= groundY - 30) {
-      drawMovingFootDust(
-        ctx,
-        effectiveXNorm * w,
-        groundY,
-        elapsedSec,
-        rigPose?.facing ?? defaultFacing,
-        isStick
-      );
-    }
-
-    const spriteAsset = resolveSpriteAssetForCharacter(renderChar, scene.captionTop);
-    const isSpriteActor = Boolean(spriteAsset) || Boolean(renderChar.inlineSvg);
+    const animationAction = actionMoves
+      ? plannedAction === 'run' || plannedAction === 'attack'
+        ? 'run'
+        : plannedAction === 'step_back'
+          ? 'step_back'
+          : 'walk'
+      : renderChar.action;
+    const actorVideoAsset = getActorVideoAsset(renderChar.id, animationAction);
+    const loadedActorVideo =
+      actorVideoAsset && getLoadedVideoSync(actorVideoAsset.url) ? actorVideoAsset : undefined;
+    const fallbackSpriteId = getActorSpriteFallbackId(renderChar.id, animationAction);
+    const fallbackSprite = fallbackSpriteId
+      ? findAssetByIdOrTheme(fallbackSpriteId)
+      : undefined;
+    const spriteAsset =
+      loadedActorVideo ||
+      (fallbackSprite?.url && getLoadedImageSync(fallbackSprite.url)
+        ? fallbackSprite
+        : undefined) ||
+      resolveSpriteAssetForCharacter(renderChar, scene.captionTop);
+    const spriteImg = getLoadedImageSync(spriteAsset?.url);
+    const inlineSpriteImg = getLoadedInlineSvgSync(renderChar.inlineSvg);
+    const isSpriteActor =
+      Boolean(
+        spriteAsset &&
+          (isVideoAssetFormat(spriteAsset.format)
+            ? getLoadedVideoSync(spriteAsset.url)
+            : spriteImg)
+      ) || Boolean(inlineSpriteImg);
     ctx.save();
     ctx.globalAlpha *= transitionAlpha;
 
@@ -1727,7 +1749,11 @@ export function renderVideoFrame(
       const effectivePose = rigPose ?? {
         x: defaultXNorm,
         y: 0,
-        facing: defaultFacing,
+        facing: actionEvent?.facing
+          ? actionEvent.facing === 'left'
+            ? -1
+            : 1
+          : defaultFacing,
         rotationDeg: 0,
         curlBall: 0,
         torsoLeanDeg: 0,
@@ -1756,14 +1782,14 @@ export function renderVideoFrame(
           characterBaseScale,
           lip,
           isSpeaking,
-          showLipSyncGuide
+          showLipSyncGuide,
+          actionEvent && plannedAction === 'stand_up'
+            ? Math.max(0, timelineTime - actionEvent.startTime)
+            : undefined
         );
         ctx.restore();
         return;
       }
-      const spriteImg =
-        getLoadedInlineSvgSync(renderChar.inlineSvg) ||
-        getLoadedImageSync(spriteAsset?.url);
       drawSpriteSheetActor(
         ctx,
         renderChar,
@@ -1830,8 +1856,10 @@ export function renderVideoFrame(
     ctx.restore();
   });
 
-  // Render scene visual effects anchored to target characters
-  drawSceneVisualEffects(ctx, scene.effects, w, h, tNorm, isStick, resolvedCharacterPositions);
+  const cleanSceneEffects = scene.effects?.filter(
+    (effect) => !['speed_lines', 'dust_puff', 'sweat_burst'].includes(effect.type)
+  );
+  drawSceneVisualEffects(ctx, cleanSceneEffects, w, h, tNorm, isStick, resolvedCharacterPositions);
 
   ctx.restore();
 
