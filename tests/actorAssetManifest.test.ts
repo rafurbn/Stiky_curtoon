@@ -16,6 +16,65 @@ import {
   splitCompoundActorClauses,
 } from '../src/lib/sceneLayoutSanitizer';
 import { parseDialogueSpeaker } from '../src/lib/characterDictionary';
+import { createCompanionWalkKeyframes } from '../src/lib/storyboardMotion';
+import { createVideoTimelineEvents, findActiveTimelineEvent } from '../src/lib/videoTimeline';
+import type { VideoScene, VideoVoiceClip } from '../src/types/comic';
+
+test('builds a global timeline with speech bounded by the synthesized audio duration', () => {
+  const scene: VideoScene = {
+    sceneIndex: 0,
+    durationSec: 4,
+    theme: 'feild',
+    camera: 'wide',
+    sfx: 'none',
+    characters: [
+      {
+        id: 'farhan',
+        name: 'ফারহান',
+        side: 'left',
+        expression: 'happy',
+        action: 'walk',
+        prop: 'none',
+        keyframes: [
+          { t: 0, x: -0.1, y: 0 },
+          { t: 1, x: 0.8, y: 0 },
+        ],
+      },
+    ],
+  };
+  const clip: VideoVoiceClip = {
+    sceneIndex: 0,
+    charIndex: 0,
+    characterId: 'farhan',
+    characterName: 'ফারহান',
+    text: 'চল গরু ভাইয়া একটু হেঁটে আসি।',
+    audioDataUrl: 'data:audio/wav;base64,AA==',
+    durationSec: 1.25,
+    offsetInSceneSec: 0.5,
+    provider: 'edge_tts',
+  };
+
+  const events = createVideoTimelineEvents([scene], [clip]);
+  const dialogue = events.find((event) => event.dialogueText);
+  assert.equal(dialogue?.startTime, 0.5);
+  assert.equal(dialogue?.endTime, 1.75);
+  assert.equal(dialogue?.audioUrl, clip.audioDataUrl);
+  assert.equal(findActiveTimelineEvent(events, 1.749, 0, true)?.dialogueText, clip.text);
+  assert.equal(findActiveTimelineEvent(events, 1.75, 0, true), null);
+});
+
+test('keeps companion actors side by side while walking in the same direction', () => {
+  const first = createCompanionWalkKeyframes(0, 2);
+  const second = createCompanionWalkKeyframes(1, 2);
+
+  assert.ok(first[0].x < first[1].x);
+  assert.ok(second[0].x < second[1].x);
+  assert.ok(second[0].x > first[0].x);
+  assert.ok(second[1].x > first[1].x);
+  assert.ok(Math.abs(second[0].x - first[0].x - 0.24) < 0.001);
+  assert.ok(Math.abs(second[1].x - first[1].x - 0.24) < 0.001);
+  assert.throws(() => createCompanionWalkKeyframes(2, 2), RangeError);
+});
 
 test('parses valid sprite-sheet metadata', () => {
   const entries = parseActorAssetManifest({
@@ -30,6 +89,7 @@ test('parses valid sprite-sheet metadata', () => {
         rows: 2,
         frameCount: 8,
         fps: 8,
+        mouthAnchor: { x: 0.85, y: 0.34, widthScale: 0.95, heightScale: 0.95, skin: '#c99b71' },
       },
     ],
   });
@@ -37,6 +97,13 @@ test('parses valid sprite-sheet metadata', () => {
   assert.equal(entries.length, 1);
   assert.equal(entries[0].frameCount, 8);
   assert.deepEqual(entries[0].keywords, ['goat', 'run', 'ছাগল', 'দৌড়']);
+  assert.deepEqual(entries[0].mouthAnchor, {
+    x: 0.85,
+    y: 0.34,
+    widthScale: 0.95,
+    heightScale: 0.95,
+    skin: '#c99b71',
+  });
 });
 
 test('rejects unsafe paths and frame counts outside the declared grid', () => {
@@ -61,6 +128,14 @@ test('rejects unsafe paths and frame counts outside the declared grid', () => {
         assets: [{ ...baseEntry, fileName: 'run.png', frameCount: 9 }],
       }),
     /invalid sprite dimensions/
+  );
+  assert.throws(
+    () =>
+      parseActorAssetManifest({
+        version: 1,
+        assets: [{ ...baseEntry, fileName: 'run.png', mouthAnchor: { x: 1.2, y: 0.4 } }],
+      }),
+    /invalid mouthAnchor/
   );
 });
 

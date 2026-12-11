@@ -368,12 +368,16 @@ export default function App() {
   useEffect(() => {
     if (!vaultReady) return;
     saveVideoProjectsToVault(videos).catch(() => {});
-    // Save lightweight project metadata (without huge voiceClips if >15MB, keep all scenes)
+    // Keep audio payloads and their duplicated timeline references out of server metadata.
     fetch('/api/video-projects', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        projects: videos.slice(0, 25).map((v) => ({ ...v, voiceClips: undefined })),
+        projects: videos.slice(0, 25).map((v) => ({
+          ...v,
+          voiceClips: undefined,
+          timelineEvents: undefined,
+        })),
       }),
     }).catch(() => {});
   }, [videos, vaultReady]);

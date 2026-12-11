@@ -306,7 +306,11 @@ export function interpolateCharacterKeyframes(
   const isMoving = rawDx > 0.02 || rawDy > 0.025;
 
   return {
-    x: lerp(a.x ?? defaultX, b.x ?? defaultX, alpha),
+    x: lerp(
+      a.x ?? defaultX,
+      b.x ?? defaultX,
+      b === a ? 0 : Math.max(0, Math.min(1, (tClamped - a.t) / Math.max(0.001, b.t - a.t)))
+    ),
     y: clampedY,
     facing: activeFacing,
     rotationDeg: lerp(a.rotationDeg ?? 0, b.rotationDeg ?? a.rotationDeg ?? 0, alpha),
@@ -957,21 +961,25 @@ export function drawVideoActor(
 
     if (speakingNow) {
       const mxNorm =
-        frame.mouthXNorm ?? (isCowActor ? 0.24 : isGoatActor ? 0.82 : 0.515);
+        frame.mouthXNorm ??
+        asset?.mouthAnchor?.x ??
+        (isCowActor ? 0.224 : isGoatActor ? 0.848 : 0.514);
       const myNorm =
-        frame.mouthYNorm ?? (isCowActor ? 0.33 : isGoatActor ? 0.29 : 0.191);
+        frame.mouthYNorm ??
+        asset?.mouthAnchor?.y ??
+        (isCowActor ? 0.382 : isGoatActor ? 0.336 : 0.208);
       const mx = (mxNorm - 0.5) * drawW;
       const my = (myNorm - 0.5) * drawH;
-      const mouthW = isCowActor
+      const mouthW = (isCowActor
         ? Math.max(7, drawW * 0.048)
         : isGoatActor
           ? Math.max(6, drawW * 0.042)
-          : Math.max(6, drawW * 0.072);
-      const mouthMaxOpen = isCowActor
+          : Math.max(6, drawW * 0.072)) * (asset?.mouthAnchor?.widthScale ?? 1);
+      const mouthMaxOpen = (isCowActor
         ? Math.max(7, drawH * 0.052)
         : isGoatActor
           ? Math.max(6, drawH * 0.044)
-          : Math.max(6, drawH * 0.036);
+          : Math.max(6, drawH * 0.036)) * (asset?.mouthAnchor?.heightScale ?? 1);
 
       // Feathered skin/muzzle base beneath opening mouth so static smile does not bleed through
       if (activeLip.openness > 0.08 || activeLip.viseme === 'mbp') {

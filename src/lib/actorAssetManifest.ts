@@ -7,6 +7,13 @@ export interface ActorAssetManifestEntry {
   rows: number;
   frameCount: number;
   fps: number;
+  mouthAnchor?: {
+    x: number;
+    y: number;
+    widthScale?: number;
+    heightScale?: number;
+    skin?: string;
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -15,6 +22,43 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isIntegerInRange(value: unknown, min: number, max: number): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+}
+
+function isNormalizedCoordinate(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
+function parseMouthAnchor(
+  value: unknown
+): ActorAssetManifestEntry['mouthAnchor'] | null {
+  if (value === undefined) return undefined;
+  if (
+    !isRecord(value) ||
+    !isNormalizedCoordinate(value.x) ||
+    !isNormalizedCoordinate(value.y) ||
+    (value.widthScale !== undefined &&
+      (typeof value.widthScale !== 'number' ||
+        !Number.isFinite(value.widthScale) ||
+        value.widthScale <= 0 ||
+        value.widthScale > 2)) ||
+    (value.heightScale !== undefined &&
+      (typeof value.heightScale !== 'number' ||
+        !Number.isFinite(value.heightScale) ||
+        value.heightScale <= 0 ||
+        value.heightScale > 2)) ||
+    (value.skin !== undefined &&
+      (typeof value.skin !== 'string' || !/^#[0-9a-f]{6}$/i.test(value.skin)))
+  ) {
+    return null;
+  }
+
+  return {
+    x: value.x,
+    y: value.y,
+    ...(typeof value.widthScale === 'number' ? { widthScale: value.widthScale } : {}),
+    ...(typeof value.heightScale === 'number' ? { heightScale: value.heightScale } : {}),
+    ...(typeof value.skin === 'string' ? { skin: value.skin } : {}),
+  };
 }
 
 export function parseActorAssetManifest(raw: unknown): ActorAssetManifestEntry[] {
@@ -31,6 +75,7 @@ export function parseActorAssetManifest(raw: unknown): ActorAssetManifestEntry[]
     }
 
     const { fileName, id, name, keywords, cols, rows, frameCount, fps } = value;
+    const mouthAnchor = parseMouthAnchor(value.mouthAnchor);
     if (
       typeof fileName !== 'string' ||
       fileName !== fileName.trim() ||
@@ -60,6 +105,9 @@ export function parseActorAssetManifest(raw: unknown): ActorAssetManifestEntry[]
     ) {
       throw new Error(`Actor asset manifest entry ${index + 1} has invalid sprite dimensions or fps.`);
     }
+    if (mouthAnchor === null) {
+      throw new Error(`Actor asset manifest entry ${index + 1} has an invalid mouthAnchor.`);
+    }
 
     const fileKey = fileName.toLowerCase();
     const idKey = id.toLowerCase();
@@ -78,6 +126,7 @@ export function parseActorAssetManifest(raw: unknown): ActorAssetManifestEntry[]
       rows,
       frameCount,
       fps,
+      ...(mouthAnchor ? { mouthAnchor } : {}),
     };
   });
 }

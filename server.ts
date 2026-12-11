@@ -20,11 +20,13 @@ import {
   type CanonicalActorId,
 } from './src/lib/characterDictionary';
 import { parseActorAssetManifest } from './src/lib/actorAssetManifest';
+import type { VideoScene, VideoVoiceClip } from './src/types/comic';
 import {
   enforceUniversalSceneSanity,
   enforceSceneContinuity,
   splitCompoundActorClauses,
 } from './src/lib/sceneLayoutSanitizer';
+import { createVideoTimelineEvents } from './src/lib/videoTimeline';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -955,6 +957,7 @@ async function getAllHybridAssets(): Promise<HybridAssetMeta[]> {
       rows: entry.rows,
       frameCount: entry.frameCount,
       fps: entry.fps,
+      ...(entry.mouthAnchor ? { mouthAnchor: entry.mouthAnchor } : {}),
     };
   });
   const manifestFileNames = new Set(actorManifest.map((entry) => entry.fileName));
@@ -3024,6 +3027,9 @@ app.post('/api/generate-video', async (req, res) => {
         subtitleStyle: 'reels_bold',
         totalDurationSec,
         scenes: sanitizedLocalScenes,
+        timelineEvents: createVideoTimelineEvents(
+          sanitizedLocalScenes as unknown as VideoScene[]
+        ),
         fbCaption: `${localTitle} 😂 #FarhanCowGoat #BanglaCartoon`,
         createdAt: new Date().toISOString(),
         seed: Math.floor(Math.random() * 900000) + 100000,
@@ -3118,7 +3124,9 @@ YOUR JOB AS A 100% SCRIPT-FAITHFUL ANIMATION DIRECTOR:
 1. Convert the user's exact script into 1 to 20 chronological scenes matching every story beat/line — DO NOT force a generic chase/ending if the script didn't ask for it!
 2. Pick the best "backgroundAssetId" from the Background catalog below for EACH scene's setting (or set "backgroundDescription" if a brand new setting is needed).
 3. ALWAYS set kind="sprite_actor", renderStyle="cartoon_2d", id in ["farhan", "cow", "goat"], and pick the BEST matching "spriteAssetId" from the FULL Sprite-Sheet Catalog below (including ALL custom/uploaded sheets—prefer custom action sheets whenever they match the script's action, mood, prop, or costume better than generic sheets!).
-4. Animate keyframe paths (x, y, facing, rotationDeg, scale), camera ("wide", "zoom_left", "zoom_right", "zoom_center", "shake"), parallax, and effects directly from what happens in that scene.`
+4. Animate keyframe paths (x, y, facing, rotationDeg, scale), camera ("wide", "zoom_left", "zoom_right", "zoom_center", "shake"), parallax, and effects directly from what happens in that scene.
+5. Treat narrative action descriptions as choreography, even when they are not in parentheses: approach the named character, stop to talk, show the reply, then begin any agreed action in the following scene. Never infer that a spoken invitation is already being performed.
+6. Keep simultaneous actions visible and separated: if two named characters walk together, animate both in the same direction with clear spacing; if a third character laughs while watching, keep all three on screen and give the watcher a laughing expression/effect. Do not have the characters enter from the same edge unless the script says so.`
       : `CREATE AN ORIGINAL, 100% COPYRIGHT-FREE BENGALI SHORT VIDEO USING ONLY OUR 3 CHARACTERS (ফারহান / গরু / ছাগল):
 ${
   rawHint
@@ -3160,7 +3168,14 @@ Output JSON with:
 - renderStyle: "cartoon_2d"
 - musicStyle: "folk" | "comedy" | "quirky" | "dramatic" | "cinematic_parody" | "none"
 - fbCaption: engaging Facebook Reels caption with 2-3 hashtags
-- scenes: array of 1 to 20 scenes.`;
+- scenes: array of 1 to 20 scenes
+- timelineEvents: one or more chronological, scene-relative action events for each featured character in each scene. Use sceneIndex and the character's canonical id; split distinct beats (for example walk, then talk/idle) into separate events. startTime/endTime are seconds relative to that scene; startX/endX must match that action's keyframe movement. Keep events non-overlapping for the same character. dialogueText and audioUrl must be empty strings here; the server recalculates global times and adds the actual TTS clip after synthesis. Never invent audio URLs.
+
+DIRECTING RULES:
+- Preserve the user's story and event order. Do not replace a requested interaction with unrelated action.
+- Make characters share a scene and move together when the script says they act together; keep an observer in view for the reaction.
+- A character approaches before speaking, stays present through its response, and returns to idle when its action beat ends.
+- Use only the canonical actors and spriteAssetIds from the supplied catalog.`;
 
       const response = await generateJsonWithRetryAndFallback({
         ai,
@@ -3179,6 +3194,37 @@ Output JSON with:
               enum: ['folk', 'comedy', 'quirky', 'dramatic', 'cinematic_parody', 'none'],
             },
             fbCaption: { type: Type.STRING },
+            timelineEvents: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  sceneIndex: { type: Type.INTEGER },
+                  character: { type: Type.STRING, enum: ['farhan', 'cow', 'goat'] },
+                  action: {
+                    type: Type.STRING,
+                    enum: ['idle', 'walk', 'walk_in', 'run', 'talk', 'eat', 'laugh'],
+                  },
+                  startTime: { type: Type.NUMBER },
+                  endTime: { type: Type.NUMBER },
+                  startX: { type: Type.NUMBER },
+                  endX: { type: Type.NUMBER },
+                  dialogueText: { type: Type.STRING },
+                  audioUrl: { type: Type.STRING },
+                },
+                required: [
+                  'sceneIndex',
+                  'character',
+                  'action',
+                  'startTime',
+                  'endTime',
+                  'startX',
+                  'endX',
+                  'dialogueText',
+                  'audioUrl',
+                ],
+              },
+            },
             scenes: {
               type: Type.ARRAY,
               items: {
@@ -3344,7 +3390,15 @@ Output JSON with:
               },
             },
           },
-          required: ['title', 'hookBanner', 'renderStyle', 'musicStyle', 'fbCaption', 'scenes'],
+          required: [
+            'title',
+            'hookBanner',
+            'renderStyle',
+            'musicStyle',
+            'fbCaption',
+            'scenes',
+            'timelineEvents',
+          ],
         },
       });
 
@@ -3867,6 +3921,11 @@ Output JSON with:
           .reduce((acc: number, s) => acc + Number(s.durationSec || 4.0), 0)
           .toFixed(1)
       );
+      const timelineEvents = createVideoTimelineEvents(
+        sanitizedAiScenes as unknown as VideoScene[],
+        [],
+        Array.isArray(parsed.timelineEvents) ? parsed.timelineEvents : []
+      );
 
       return res.json({
         id: `vid_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -3890,6 +3949,7 @@ Output JSON with:
         subtitleStyle: chosenStyle === 'stick_meme' ? 'meme_clean' : 'reels_bold',
         totalDurationSec,
         scenes: sanitizedAiScenes,
+        timelineEvents,
         fbCaption: normalizeScriptActors(String(parsed.fbCaption || 'কেমন লাগলো গল্পটি? #FarhanCowGoat #BanglaCartoon')),
         createdAt: new Date().toISOString(),
         seed: Math.floor(Math.random() * 900000) + 100000,
@@ -4236,9 +4296,39 @@ async function synthesizeWithGeminiTts(
 
 app.post('/api/video/synthesize-voices', async (req, res) => {
   try {
-    const { scenes = [], voiceEngine = 'auto' } = req.body ?? {};
-    if (!Array.isArray(scenes) || scenes.length === 0 || voiceEngine === 'none') {
-      return res.json({ voiceClips: [], scenes });
+    const { scenes = [], voiceEngine = 'auto', timelineEvents = [] } = req.body ?? {};
+    if (!Array.isArray(scenes) || scenes.length === 0) {
+      return res.json({ voiceClips: [], scenes, timelineEvents: [] });
+    }
+    const directorPlan = Array.isArray(timelineEvents) ? timelineEvents : [];
+    const directorSceneOffsets: number[] = [];
+    let directorSceneCursor = 0;
+    for (const scene of scenes as Array<{ durationSec?: number }>) {
+      directorSceneOffsets.push(directorSceneCursor);
+      directorSceneCursor += Math.max(1.5, Number(scene.durationSec) || 0);
+    }
+    const sceneRelativeDirectorPlan = directorPlan.map((event) => {
+      if (!event || typeof event !== 'object') return event;
+      const item = event as Record<string, unknown>;
+      const sceneIndex = Number(item.sceneIndex);
+      const sceneOffset = directorSceneOffsets[sceneIndex];
+      if (!Number.isFinite(sceneOffset)) return event;
+      return {
+        ...item,
+        startTime: Number(item.startTime) - sceneOffset,
+        endTime: Number(item.endTime) - sceneOffset,
+      };
+    });
+    if (voiceEngine === 'none') {
+      return res.json({
+        voiceClips: [],
+        scenes,
+        timelineEvents: createVideoTimelineEvents(
+          scenes as VideoScene[],
+          [],
+          sceneRelativeDirectorPlan
+        ),
+      });
     }
 
     const voiceClips: Array<{
@@ -4351,7 +4441,15 @@ app.post('/api/video/synthesize-voices', async (req, res) => {
       }
     }
 
-    return res.json({ voiceClips, scenes: updatedScenes });
+    return res.json({
+      voiceClips,
+      scenes: updatedScenes,
+      timelineEvents: createVideoTimelineEvents(
+        updatedScenes as unknown as VideoScene[],
+        voiceClips as VideoVoiceClip[],
+        sceneRelativeDirectorPlan
+      ),
+    });
   } catch (err) {
     console.error('Voice synthesis error:', err);
     return res.status(500).json({ error: 'ভয়েস ডাবিং তৈরি করা যায়নি।' });

@@ -252,6 +252,19 @@ export interface VideoVoiceClip {
   provider: 'edge_tts' | 'gemini_tts' | 'custom_upload' | 'custom_asset';
 }
 
+export interface VideoTimelineEvent {
+  id: string;
+  sceneIndex: number;
+  character: CharacterId;
+  action: VideoAction;
+  startTime: number;
+  endTime: number;
+  startX: number;
+  endX: number;
+  dialogueText: string;
+  audioUrl: string;
+}
+
 export type HeldPropType =
   | 'none'
   | 'smartphone'
@@ -352,10 +365,12 @@ export interface VideoScene {
   durationSec: number;
   theme: VideoTheme;
   backgroundAssetId?: string;
+  backgroundDescription?: string;
   backgroundInlineSvg?: string;
   camera: VideoCamera;
   sfx: VideoSfx;
   captionTop?: string;
+  captionTargetCharacterId?: CharacterId;
   splitScreen?: boolean;
   parallax?: number; // horizontal background scroll direction/speed (-1..1)
   characters: VideoCharacterState[];
@@ -431,6 +446,7 @@ export interface VideoScript {
   storyArc?: VideoStoryArc;
   subtitleStyle?: VideoSubtitleStyle;
   voiceClips?: VideoVoiceClip[];
+  timelineEvents?: VideoTimelineEvent[];
 }
 
 export interface VideoItem extends VideoScript {

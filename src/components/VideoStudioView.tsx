@@ -24,10 +24,12 @@ import {
 } from 'lucide-react';
 import type {
   AutomationSettings,
+  CharacterKeyframe,
   CharacterKind,
   HybridAssetItem,
   OutfitStyle,
   SavedRenderedVideo,
+  VideoCharacterState,
   VideoAspectRatio,
   VideoCamera,
   VideoItem,
@@ -65,6 +67,146 @@ import { startVideoAudioSession, type AudioSession } from '../lib/videoAudioEngi
 import { prepareLipSyncForScript, subscribeLipSyncUpdates } from '../lib/lipSyncAnalyzer';
 import { getRenderedVideoBlobFromVault } from '../lib/videoStorage';
 import { BILINGUAL_DICTIONARY_PAIRS } from '../lib/characterDictionary';
+import { createCompanionWalkKeyframes } from '../lib/storyboardMotion';
+
+type StoryboardActorId = 'farhan' | 'cow' | 'goat';
+type StoryboardMotion =
+  | 'stand'
+  | 'walk'
+  | 'walk_together'
+  | 'laugh'
+  | 'enter_left'
+  | 'enter_right'
+  | 'cross_left_to_right'
+  | 'cross_right_to_left';
+type StoryboardPosition = 'auto' | 'left' | 'center' | 'right';
+
+const STORYBOARD_ACTORS: Array<{ id: StoryboardActorId; en: string; bn: string }> = [
+  { id: 'farhan', en: 'farhan', bn: 'ফারহান' },
+  { id: 'cow', en: 'cow', bn: 'গরু' },
+  { id: 'goat', en: 'goat', bn: 'ছাগল' },
+];
+
+interface StoryboardCharacterDraft {
+  enabled: boolean;
+  speech: string;
+  motion: StoryboardMotion;
+  startPosition: StoryboardPosition;
+  endPosition: StoryboardPosition;
+}
+
+interface StoryboardSceneDraft {
+  id: number;
+  durationSec: number;
+  backgroundAssetId: string;
+  backgroundDescription: string;
+  caption: string;
+  captionTargetCharacterId?: StoryboardActorId;
+  crossingCount: 1 | 2;
+  characters: Record<StoryboardActorId, StoryboardCharacterDraft>;
+}
+
+function createStoryboardCharacterDraft(
+  enabled = false
+): StoryboardCharacterDraft {
+  return {
+    enabled,
+    speech: '',
+    motion: 'stand',
+    startPosition: 'auto',
+    endPosition: 'auto',
+  };
+}
+
+function createStoryboardSceneDraft(
+  id: number,
+  backgroundAssetId = 'village'
+): StoryboardSceneDraft {
+  return {
+    id,
+    durationSec: 4,
+    backgroundAssetId,
+    backgroundDescription: '',
+    caption: '',
+    captionTargetCharacterId: undefined,
+    crossingCount: 1,
+    characters: {
+      farhan: createStoryboardCharacterDraft(true),
+      cow: createStoryboardCharacterDraft(true),
+      goat: createStoryboardCharacterDraft(),
+    },
+  };
+}
+
+function createConversationStoryTemplate(): StoryboardSceneDraft[] {
+  const scene = (
+    id: number,
+    durationSec: number,
+    characters: Partial<Record<StoryboardActorId, StoryboardCharacterDraft>>
+  ): StoryboardSceneDraft => {
+    const draft = createStoryboardSceneDraft(id, 'village_road');
+    draft.durationSec = durationSec;
+    draft.characters = {
+      farhan: createStoryboardCharacterDraft(),
+      cow: createStoryboardCharacterDraft(),
+      goat: createStoryboardCharacterDraft(),
+      ...characters,
+    };
+    return draft;
+  };
+
+  return [
+    scene(1, 3, {
+      farhan: {
+        ...createStoryboardCharacterDraft(true),
+        motion: 'walk',
+        startPosition: 'left',
+        endPosition: 'center',
+      },
+      cow: {
+        ...createStoryboardCharacterDraft(true),
+        endPosition: 'right',
+      },
+    }),
+    scene(2, 3, {
+      farhan: {
+        ...createStoryboardCharacterDraft(true),
+        speech: 'গরু ভাইয়া, চল একসাথে একটু হেঁটে আসি?',
+        endPosition: 'left',
+      },
+      cow: {
+        ...createStoryboardCharacterDraft(true),
+        endPosition: 'right',
+      },
+    }),
+    scene(3, 2.5, {
+      farhan: {
+        ...createStoryboardCharacterDraft(true),
+        endPosition: 'left',
+      },
+      cow: {
+        ...createStoryboardCharacterDraft(true),
+        speech: 'হাম্বা!',
+        endPosition: 'right',
+      },
+    }),
+    scene(4, 5, {
+      farhan: {
+        ...createStoryboardCharacterDraft(true),
+        motion: 'walk_together',
+      },
+      cow: {
+        ...createStoryboardCharacterDraft(true),
+        motion: 'walk_together',
+      },
+      goat: {
+        ...createStoryboardCharacterDraft(true),
+        speech: 'হ্যা হ্যা!',
+        motion: 'laugh',
+      },
+    }),
+  ];
+}
 
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -178,13 +320,20 @@ export function VideoStudioView({
   const [elapsedSec, setElapsedSec] = useState(0);
 
   // Only essential user choices
-  const [creationMode, setCreationMode] = useState<'local_script' | 'custom_script' | 'auto'>(
-    'local_script'
-  );
+  const [creationMode, setCreationMode] = useState<
+    'storyboard' | 'local_script' | 'custom_script' | 'auto'
+  >('storyboard');
   const [styleChoice, setStyleChoice] = useState<'auto' | VideoRenderStyle>('auto');
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>(video.aspectRatio || '9:16');
   const [customScript, setCustomScript] = useState('');
   const [customHint, setCustomHint] = useState('');
+  const [storyboardTitle, setStoryboardTitle] = useState('');
+  const [storyboardScenes, setStoryboardScenes] = useState<StoryboardSceneDraft[]>([
+    createStoryboardSceneDraft(1),
+  ]);
+  const [generatingBackgroundSceneId, setGeneratingBackgroundSceneId] = useState<number | null>(
+    null
+  );
   const [selectedSongAssetId, setSelectedSongAssetId] = useState<string>('auto');
   const [selectedBgmAssetId, setSelectedBgmAssetId] = useState<string>('auto');
   const [songPlayMode, setSongPlayMode] = useState<'singing_scenes' | 'whole_video'>(
@@ -347,12 +496,6 @@ export function VideoStudioView({
     engineOverride?: VideoVoiceEngine
   ): Promise<VideoItem> => {
     const engine = engineOverride || targetScript.voiceEngine || 'auto';
-    if (engine === 'none') {
-      const cleaned = { ...targetScript, voiceClips: [] };
-      onUpdateVideo(cleaned);
-      return cleaned;
-    }
-
     setIsSynthesizingVoices(true);
     try {
       const res = await fetch('/api/video/synthesize-voices', {
@@ -361,6 +504,7 @@ export function VideoStudioView({
         body: JSON.stringify({
           scenes: targetScript.scenes,
           voiceEngine: engine,
+          timelineEvents: targetScript.timelineEvents || [],
         }),
       });
       const data = await res.json();
@@ -378,11 +522,367 @@ export function VideoStudioView({
         scenes: nextScenes,
         totalDurationSec: nextDuration,
         voiceClips: Array.isArray(data.voiceClips) ? data.voiceClips : [],
+        timelineEvents: Array.isArray(data.timelineEvents)
+          ? data.timelineEvents
+          : targetScript.timelineEvents || [],
       };
       onUpdateVideo(updated);
       return updated;
     } finally {
       setIsSynthesizingVoices(false);
+    }
+  };
+
+  const updateStoryboardScene = (
+    sceneId: number,
+    updater: (scene: StoryboardSceneDraft) => StoryboardSceneDraft
+  ) => {
+    setStoryboardScenes((current) =>
+      current.map((scene) => (scene.id === sceneId ? updater(scene) : scene))
+    );
+  };
+
+  const updateStoryboardActor = (
+    sceneId: number,
+    actorId: StoryboardActorId,
+    patch: Partial<StoryboardCharacterDraft>
+  ) => {
+    updateStoryboardScene(sceneId, (scene) => {
+      const characters = {
+        ...scene.characters,
+        [actorId]: { ...scene.characters[actorId], ...patch },
+      };
+      return {
+        ...scene,
+        characters,
+        captionTargetCharacterId:
+          patch.enabled === false && scene.captionTargetCharacterId === actorId
+            ? undefined
+            : scene.captionTargetCharacterId,
+      };
+    });
+  };
+
+  const addStoryboardScene = () => {
+    setStoryboardScenes((current) => {
+      const previous = current[current.length - 1];
+      const next = createStoryboardSceneDraft(
+        (previous?.id || 0) + 1,
+        previous?.backgroundAssetId || 'village'
+      );
+      if (previous) {
+        STORYBOARD_ACTORS.forEach(({ id }) => {
+          next.characters[id] = {
+            ...previous.characters[id],
+            speech: '',
+            motion: 'stand',
+          };
+        });
+      }
+      return [...current, next];
+    });
+  };
+
+  const loadConversationStoryTemplate = () => {
+    if (
+      !window.confirm(
+        'বর্তমান দৃশ্যগুলো বদলে ফারহান, গরু ও ছাগলের নমুনা গল্প বসাবেন?'
+      )
+    ) {
+      return;
+    }
+
+    setStoryboardTitle('ফারহান, গরু ও ছাগলের হাঁটাহাঁটি');
+    setStoryboardScenes(createConversationStoryTemplate());
+    setStatusMsg({
+      type: 'ok',
+      text: 'গল্পটি ৪টি ধারাবাহিক দৃশ্যে সাজানো হয়েছে। প্রিভিউ তৈরির আগে সংলাপ ও দৃশ্য সম্পাদনা করতে পারেন।',
+    });
+  };
+
+  const removeStoryboardScene = (sceneId: number) => {
+    setStoryboardScenes((current) =>
+      current.length > 1 ? current.filter((scene) => scene.id !== sceneId) : current
+    );
+  };
+
+  const handleGenerateStoryboardBackground = async (scene: StoryboardSceneDraft) => {
+    const prompt = scene.backgroundDescription.trim();
+    if (!prompt) {
+      setStatusMsg({ type: 'err', text: 'আগে পটভূমির বর্ণনা লিখুন।' });
+      return;
+    }
+
+    setGeneratingBackgroundSceneId(scene.id);
+    setStatusMsg(null);
+    try {
+      const response = await fetch('/api/assets/generate-svg', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt,
+          category: 'background',
+          name: prompt.slice(0, 40),
+          saveToLibrary: true,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(
+          typeof data.error === 'string' ? data.error : 'পটভূমি তৈরি করা যায়নি।'
+        );
+      }
+      const generatedAsset = data.asset;
+      if (
+        !generatedAsset ||
+        typeof generatedAsset.id !== 'string' ||
+        typeof generatedAsset.name !== 'string' ||
+        !Array.isArray(generatedAsset.keywords) ||
+        !generatedAsset.keywords.every((keyword: unknown) => typeof keyword === 'string') ||
+        generatedAsset.category !== 'background' ||
+        generatedAsset.format !== 'svg' ||
+        generatedAsset.source !== 'ai_generated' ||
+        typeof generatedAsset.url !== 'string' ||
+        typeof data.svg !== 'string' ||
+        !data.svg
+      ) {
+        throw new Error('পটভূমি তৈরি হয়েছে, কিন্তু ব্যবহারযোগ্য asset পাওয়া যায়নি।');
+      }
+
+      const svgDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(data.svg)}`;
+      await saveUploadedAssetLocally(generatedAsset, svgDataUrl);
+      const refreshedAssets = await refreshAssetCatalog();
+      setHybridAssets(refreshedAssets);
+      updateStoryboardScene(scene.id, (current) => ({
+        ...current,
+        backgroundAssetId: generatedAsset.id,
+      }));
+      setStatusMsg({
+        type: 'ok',
+        text: `“${generatedAsset.name || 'নতুন পটভূমি'}” তৈরি করে লাইব্রেরিতে যোগ করা হয়েছে।`,
+      });
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'পটভূমি তৈরি করা যায়নি।',
+      });
+    } finally {
+      setGeneratingBackgroundSceneId(null);
+    }
+  };
+
+  const handleCreateStoryboardVideo = async () => {
+    const emptyScene = storyboardScenes.find(
+      (scene) => !Object.values(scene.characters).some((actor) => actor.enabled)
+    );
+    if (emptyScene) {
+      setStatusMsg({
+        type: 'err',
+        text: `দৃশ্য ${emptyScene.id}-এ অন্তত একটি চরিত্র বেছে নিন।`,
+      });
+      return;
+    }
+
+    setIsGenerating(true);
+    setStatusMsg(null);
+    stopPlayback();
+
+    const positionX = (position: StoryboardPosition, fallback: number) => {
+      if (position === 'left') return 0.28;
+      if (position === 'center') return 0.5;
+      if (position === 'right') return 0.72;
+      return fallback;
+    };
+
+    const scenes: VideoScene[] = storyboardScenes.map((draft, sceneIndex) => {
+      const actorIds = STORYBOARD_ACTORS.map(({ id }) => id).filter(
+        (id) => draft.characters[id].enabled
+      );
+      const defaultSlots =
+        actorIds.length === 1
+          ? [0.5]
+          : actorIds.length === 2
+            ? [0.28, 0.72]
+            : [0.17, 0.5, 0.83];
+      const walkingTogetherIds = actorIds.filter(
+        (actorId) => draft.characters[actorId].motion === 'walk_together'
+      );
+      const characters: VideoCharacterState[] = actorIds.map((actorId, actorIndex) => {
+        const actorDraft = draft.characters[actorId];
+        const baseX = defaultSlots[actorIndex] ?? 0.5;
+        const targetX = positionX(actorDraft.endPosition, baseX);
+        const startX = positionX(
+          actorDraft.startPosition,
+          actorDraft.motion === 'walk'
+            ? Math.max(0.08, Math.min(0.92, targetX + (targetX <= 0.5 ? -0.18 : 0.18)))
+            : baseX
+        );
+        const scale = actorIds.length === 3 ? 0.86 : 1;
+        let action = actorDraft.speech.trim() ? 'talk' : 'idle';
+        let expression: VideoCharacterState['expression'] = 'happy';
+        let keyframes: CharacterKeyframe[];
+
+        if (actorDraft.motion === 'laugh') {
+          action = 'laugh';
+          expression = 'laughing';
+          const x = actorDraft.endPosition === 'auto' ? baseX : targetX;
+          const facing: 1 | -1 = x <= 0.5 ? 1 : -1;
+          keyframes = [
+            { t: 0, x, y: 0, facing, scale },
+            { t: 1, x, y: 0, facing, scale },
+          ];
+        } else if (actorDraft.motion === 'walk_together') {
+          action = 'walk';
+          keyframes = createCompanionWalkKeyframes(
+            walkingTogetherIds.indexOf(actorId),
+            walkingTogetherIds.length
+          );
+        } else if (actorDraft.motion === 'walk') {
+          action = 'walk';
+          const direction: 1 | -1 = targetX >= startX ? 1 : -1;
+          keyframes = [
+            { t: 0, x: startX, y: 0, facing: direction, scale },
+            { t: 1, x: targetX, y: 0, facing: direction, scale },
+          ];
+        } else if (actorDraft.motion === 'enter_left' || actorDraft.motion === 'enter_right') {
+          action = 'walk_in';
+          const enteringFromLeft = actorDraft.motion === 'enter_left';
+          keyframes = [
+            {
+              t: 0,
+              x: enteringFromLeft ? -0.08 : 1.08,
+              y: 0,
+              facing: enteringFromLeft ? 1 : -1,
+              scale,
+            },
+            {
+              t: 1,
+              x: targetX,
+              y: 0,
+              facing: enteringFromLeft ? 1 : -1,
+              scale,
+            },
+          ];
+        } else if (
+          actorDraft.motion === 'cross_left_to_right' ||
+          actorDraft.motion === 'cross_right_to_left'
+        ) {
+          action = 'walk';
+          const leftToRight = actorDraft.motion === 'cross_left_to_right';
+          const laneOffset = (actorIndex - (actorIds.length - 1) / 2) * 0.16;
+          const pathStart = leftToRight ? -0.12 : 1.12;
+          const pathEnd = leftToRight ? 1.12 : -0.12;
+          keyframes = Array.from({ length: draft.crossingCount + 1 }, (_, step) => {
+            const atEnd = step % 2 === 1;
+            const previousX =
+              step > 0
+                ? (step - 1) % 2 === 1
+                  ? pathEnd + laneOffset
+                  : pathStart + laneOffset
+                : pathStart + laneOffset;
+            const x = (atEnd ? pathEnd : pathStart) + laneOffset;
+            return {
+              t: step / draft.crossingCount,
+              x,
+              y: 0,
+              facing: (x >= previousX ? 1 : -1) as 1 | -1,
+              scale,
+            };
+          });
+        } else {
+          const x = actorDraft.endPosition === 'auto' ? baseX : targetX;
+          const facing: 1 | -1 = x <= 0.5 ? 1 : -1;
+          keyframes = [
+            { t: 0, x, y: 0, facing, scale },
+            { t: 1, x, y: 0, facing, scale },
+          ];
+        }
+
+        return {
+          id: actorId,
+          name: BILINGUAL_DICTIONARY_PAIRS.find((actor) => actor.id === actorId)?.bn || actorId,
+          side: targetX < 0.36 ? 'left' : targetX > 0.64 ? 'right' : 'center',
+          expression,
+          action,
+          prop: 'none',
+          speech: actorDraft.speech.trim(),
+          kind: 'sprite_actor',
+          keyframes,
+        };
+      });
+
+      const background = findAssetByIdOrTheme(draft.backgroundAssetId);
+      return {
+        sceneIndex,
+        durationSec: Math.max(2, Math.min(12, draft.durationSec)),
+        theme: (background?.id || draft.backgroundAssetId || 'village') as VideoTheme,
+        backgroundAssetId: background?.id || draft.backgroundAssetId || 'village',
+        backgroundDescription: draft.backgroundDescription.trim() || undefined,
+        camera: 'wide',
+        sfx: 'none',
+        captionTop: draft.caption.trim() || undefined,
+        captionTargetCharacterId:
+          draft.caption.trim() && draft.captionTargetCharacterId
+            ? draft.captionTargetCharacterId
+            : undefined,
+        parallax: characters.some((character) => character.action === 'walk') ? 0.08 : 0,
+        effects: actorIds.flatMap((actorId, actorIndex) =>
+          draft.characters[actorId].motion === 'laugh'
+            ? [
+                {
+                  t: 0.14,
+                  duration: 0.8,
+                  type: 'laugh_burst' as const,
+                  x: 0.5,
+                  y: 0.4,
+                  text: 'হা হা!',
+                  targetCharIndex: actorIndex,
+                },
+              ]
+            : []
+        ),
+        characters,
+      };
+    });
+
+    const title = storyboardTitle.trim() || 'নতুন বাংলা কার্টুন';
+    const createdVideo: VideoItem = {
+      id: `vid_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      title,
+      hookBanner: title,
+      category: 'নিজে সাজানো গল্প',
+      renderStyle: styleChoice === 'auto' ? 'cartoon_2d' : styleChoice,
+      aspectRatio,
+      musicStyle: 'none',
+      totalDurationSec: Number(
+        scenes.reduce((total, scene) => total + scene.durationSec, 0).toFixed(1)
+      ),
+      scenes,
+      fbCaption: `${title} #BanglaCartoon`,
+      createdAt: new Date().toISOString(),
+      seed: Math.floor(Math.random() * 900000) + 100000,
+      voiceEngine: 'auto',
+      engineUsed: 'local_script',
+      storyArc: scenes.length <= 3 ? 'quick_short' : 'viral_story',
+      subtitleStyle: 'reels_bold',
+      status: 'draft',
+    };
+
+    try {
+      await preloadScriptAssets(createdVideo);
+      await prepareLipSyncForScript(createdVideo);
+      onCreateVideo(createdVideo);
+      setStatusMsg({
+        type: 'ok',
+        text: `${scenes.length}টি দৃশ্য তৈরি হয়েছে। ডান পাশের প্রিভিউ দেখে ভিডিও চালান বা রেন্ডার করুন।`,
+      });
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'দৃশ্যগুলো প্রস্তুত করা যায়নি।',
+      });
+    } finally {
+      setIsGenerating(false);
     }
   };
 
@@ -433,10 +933,11 @@ export function VideoStudioView({
       // Ignore audio block if autoplay prevented
     }
 
-    const audioSyncLeadMs = audioSessionRef.current ? 60 : 0;
-    const startWall = performance.now() + audioSyncLeadMs;
+    const startWall = performance.now();
     const tick = () => {
-      const nowElapsed = Math.max(0, startAt + (performance.now() - startWall) / 1000);
+      const nowElapsed = audioSessionRef.current
+        ? audioSessionRef.current.getCurrentTime()
+        : Math.max(0, startAt + (performance.now() - startWall) / 1000);
       const canvas = canvasRef.current;
       if (canvas) {
         const dims = getVideoDimensions(workingVideo.aspectRatio);
@@ -849,7 +1350,7 @@ export function VideoStudioView({
             স্বাধীন কার্টুন ভিডিও স্টুডিও
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            শুধু স্ক্রিপ্ট লিখুন বা আইডিয়া দিন — দৃশ্য, ভয়েস, লিপসিংক ও মিউজিক এআই নিজেই সাজাবে
+            দৃশ্য, চরিত্র, সংলাপ ও পটভূমি সাজিয়ে নিজের কার্টুন তৈরি করুন
           </p>
         </div>
 
@@ -906,6 +1407,20 @@ export function VideoStudioView({
             {/* Creation Mode Tabs + Essential Style Switch */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    modeTouchedRef.current = true;
+                    setCreationMode('storyboard');
+                  }}
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    creationMode === 'storyboard'
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  দৃশ্য ধরে সাজান
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -1002,41 +1517,376 @@ export function VideoStudioView({
               </div>
             </div>
 
-            {/* Bilingual 3-Character Actor Dictionary Bar */}
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-slate-700">
-                মাত্র ৩ চরিত্র · বাংলা/English ডিকশনারি (ক্লিক করলে স্ক্রিপ্টে যোগ হবে):
-              </span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {BILINGUAL_DICTIONARY_PAIRS.map((pair) => (
-                  <button
-                    key={pair.id}
-                    type="button"
-                    onClick={() => {
-                      const insertToken = `${pair.bn}: `;
-                      if (creationMode !== 'auto') {
-                        setCustomScript((prev) =>
-                          prev.trim()
-                            ? `${prev.trimEnd()}\n${insertToken}`
-                            : insertToken
-                        );
-                      } else {
-                        setCustomHint((prev) =>
-                          prev.trim() ? `${prev.trimEnd()} ${pair.bn}` : pair.bn
-                        );
-                      }
-                    }}
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:border-slate-500 hover:bg-slate-100 whitespace-nowrap"
-                  >
-                    <span className="font-mono-tabular text-slate-500">{pair.en}</span>
-                    <span className="text-slate-400">=</span>
-                    <span>{pair.bn}</span>
-                  </button>
-                ))}
+            {creationMode !== 'storyboard' && (
+              /* Bilingual 3-Character Actor Dictionary Bar */
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-700">
+                  মাত্র ৩ চরিত্র · বাংলা/English ডিকশনারি (ক্লিক করলে স্ক্রিপ্টে যোগ হবে):
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {BILINGUAL_DICTIONARY_PAIRS.map((pair) => (
+                    <button
+                      key={pair.id}
+                      type="button"
+                      onClick={() => {
+                        const insertToken = `${pair.bn}: `;
+                        if (creationMode !== 'auto') {
+                          setCustomScript((prev) =>
+                            prev.trim()
+                              ? `${prev.trimEnd()}\n${insertToken}`
+                              : insertToken
+                          );
+                        } else {
+                          setCustomHint((prev) =>
+                            prev.trim() ? `${prev.trimEnd()} ${pair.bn}` : pair.bn
+                          );
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:border-slate-500 hover:bg-slate-100 whitespace-nowrap"
+                    >
+                      <span className="font-mono-tabular text-slate-500">{pair.en}</span>
+                      <span className="text-slate-400">=</span>
+                      <span>{pair.bn}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
-            {creationMode !== 'auto' ? (
+            {creationMode === 'storyboard' ? (
+              <div className="space-y-4">
+                <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-3">
+                  <label className="mb-1 block text-xs font-bold text-indigo-950">
+                    ভিডিওর নাম
+                  </label>
+                  <input
+                    type="text"
+                    value={storyboardTitle}
+                    onChange={(event) => setStoryboardTitle(event.target.value)}
+                    placeholder="যেমন: ফারহান ও গরুর হাঁটা"
+                    className="w-full rounded-md border border-indigo-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400"
+                  />
+                  <p className="mt-1.5 text-[11px] text-indigo-800">
+                    প্রতিটি দৃশ্য আলাদাভাবে সাজান। তৈরি হলে ডান পাশের প্রিভিউতে দেখে ভিডিও রেন্ডার করুন।
+                  </p>
+                  <button
+                    type="button"
+                    onClick={loadConversationStoryTemplate}
+                    className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-indigo-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-indigo-900 hover:bg-indigo-100"
+                  >
+                    <Film className="h-3.5 w-3.5" />
+                    ফারহান–গরু–ছাগলের নমুনা গল্প বসান
+                  </button>
+                  <p className="mt-1 text-[10px] text-indigo-700">
+                    বর্তমান দৃশ্যগুলো বদলাবে; নমুনায় ফারহানের কাছে যাওয়া, সংলাপ, হাম্বা, একসাথে হাঁটা ও ছাগলের হাসি আছে।
+                  </p>
+                </div>
+
+                {storyboardScenes.map((scene, sceneIndex) => {
+                  const backgrounds = hybridAssets.filter((asset) => asset.category === 'background');
+                  const hasCrossingMotion = Object.values(scene.characters).some((actor) =>
+                    actor.motion.startsWith('cross_')
+                  );
+                  return (
+                    <section
+                      key={scene.id}
+                      className="space-y-3 rounded-xl border border-slate-200 bg-white p-4"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-sm font-bold text-slate-900">
+                          দৃশ্য {sceneIndex + 1}
+                        </h3>
+                        <div className="flex items-center gap-2">
+                          <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+                            সময়
+                            <input
+                              type="number"
+                              min={2}
+                              max={12}
+                              step={1}
+                              value={scene.durationSec}
+                              onChange={(event) =>
+                                updateStoryboardScene(scene.id, (current) => ({
+                                  ...current,
+                                  durationSec: Math.max(
+                                    2,
+                                    Math.min(12, Number(event.target.value) || 2)
+                                  ),
+                                }))
+                              }
+                              className="w-16 rounded border border-slate-300 px-2 py-1 text-sm text-slate-900"
+                            />
+                            সে.
+                          </label>
+                          {storyboardScenes.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => removeStoryboardScene(scene.id)}
+                              aria-label={`দৃশ্য ${sceneIndex + 1} মুছুন`}
+                              className="rounded p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-700"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-slate-700">
+                            পটভূমি
+                          </label>
+                          <select
+                            value={scene.backgroundAssetId}
+                            onChange={(event) =>
+                              updateStoryboardScene(scene.id, (current) => ({
+                                ...current,
+                                backgroundAssetId: event.target.value,
+                              }))
+                            }
+                            className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                          >
+                            {backgrounds.length === 0 && (
+                              <option value="village">বাংলাদেশের গ্রাম ও কুঁড়েঘর</option>
+                            )}
+                            {backgrounds.map((asset) => (
+                              <option key={asset.id} value={asset.id}>
+                                {asset.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-slate-700">
+                            দৃশ্যের ক্যাপশন (পর্দার উপরে)
+                          </label>
+                          <input
+                            type="text"
+                            value={scene.caption}
+                            onChange={(event) =>
+                              updateStoryboardScene(scene.id, (current) => ({
+                                ...current,
+                                caption: event.target.value,
+                              }))
+                            }
+                            placeholder="ঐচ্ছিক: যেমন, গ্রামের পথে"
+                            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400"
+                          />
+                          {scene.caption.trim() && (
+                            <select
+                              value={scene.captionTargetCharacterId || 'top'}
+                              onChange={(event) =>
+                                updateStoryboardScene(scene.id, (current) => ({
+                                  ...current,
+                                  captionTargetCharacterId:
+                                    event.target.value === 'top'
+                                      ? undefined
+                                      : (event.target.value as StoryboardActorId),
+                                }))
+                              }
+                              className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                              aria-label="ক্যাপশনের অবস্থান"
+                            >
+                              <option value="top">পর্দার উপরে দেখান</option>
+                              {STORYBOARD_ACTORS.filter(
+                                (actor) => scene.characters[actor.id].enabled
+                              ).map((actor) => (
+                                <option key={actor.id} value={actor.id}>
+                                  {actor.bn}-এর কাছে দেখান
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                        <label className="block text-xs font-semibold text-slate-700">
+                          নিজের পটভূমির বর্ণনা লিখুন
+                        </label>
+                        <div className="flex flex-col gap-2 sm:flex-row">
+                          <input
+                            type="text"
+                            value={scene.backgroundDescription}
+                            onChange={(event) =>
+                              updateStoryboardScene(scene.id, (current) => ({
+                                ...current,
+                                backgroundDescription: event.target.value,
+                              }))
+                            }
+                            placeholder="যেমন: সকালের আলোয় বাংলাদেশের গ্রামের মেঠো রাস্তা"
+                            className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleGenerateStoryboardBackground(scene)}
+                            disabled={generatingBackgroundSceneId !== null}
+                            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md bg-indigo-700 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-800 disabled:opacity-60"
+                          >
+                            <Wand2 className="h-3.5 w-3.5" />
+                            {generatingBackgroundSceneId === scene.id
+                              ? 'তৈরি হচ্ছে...'
+                              : 'বর্ণনা থেকে ব্যাকগ্রাউন্ড'}
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          তৈরি হওয়া SVG ব্যাকগ্রাউন্ড লাইব্রেরিতে যোগ হবে এবং এই দৃশ্যে বসবে।
+                        </p>
+                      </div>
+
+                      <div>
+                        <p className="mb-2 text-xs font-bold text-slate-800">
+                          চরিত্র বেছে নিন, সংলাপ ও চলাচল সাজান
+                        </p>
+                        <div className="space-y-2">
+                          {STORYBOARD_ACTORS.map((actor) => {
+                            const actorDraft = scene.characters[actor.id];
+                            return (
+                              <div
+                                key={actor.id}
+                                className={`rounded-lg border p-3 ${
+                                  actorDraft.enabled
+                                    ? 'border-indigo-200 bg-indigo-50/50'
+                                    : 'border-slate-200 bg-white'
+                                }`}
+                              >
+                                <label className="flex cursor-pointer items-center gap-2 text-sm font-bold text-slate-900">
+                                  <input
+                                    type="checkbox"
+                                    checked={actorDraft.enabled}
+                                    onChange={(event) =>
+                                      updateStoryboardActor(scene.id, actor.id, {
+                                        enabled: event.target.checked,
+                                      })
+                                    }
+                                    className="h-4 w-4 rounded border-slate-300 text-indigo-700 focus:ring-indigo-600"
+                                  />
+                                  {actor.bn}
+                                  <span className="font-normal text-slate-500">({actor.en})</span>
+                                </label>
+                                {actorDraft.enabled && (
+                                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                                    <label className="sm:col-span-2">
+                                      <span className="mb-1 block text-[11px] font-semibold text-slate-600">
+                                        {actor.bn}-এর সংলাপ
+                                      </span>
+                                      <input
+                                        type="text"
+                                        value={actorDraft.speech}
+                                        onChange={(event) =>
+                                          updateStoryboardActor(scene.id, actor.id, {
+                                            speech: event.target.value,
+                                          })
+                                        }
+                                        placeholder={
+                                          actor.id === 'cow'
+                                            ? 'যেমন: হাম্বা!'
+                                            : actor.id === 'goat'
+                                              ? 'যেমন: হ্যা হ্যা!'
+                                              : 'এই চরিত্রের সংলাপ লিখুন'
+                                        }
+                                        className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400"
+                                      />
+                                    </label>
+                                    <label>
+                                      <span className="mb-1 block text-[11px] font-semibold text-slate-600">
+                                        চলাচল
+                                      </span>
+                                      <select
+                                        value={actorDraft.motion}
+                                        onChange={(event) =>
+                                          updateStoryboardActor(scene.id, actor.id, {
+                                            motion: event.target.value as StoryboardMotion,
+                                          })
+                                        }
+                                        className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+                                      >
+                                        <option value="stand">এক জায়গায় দাঁড়াবে</option>
+                                        <option value="walk">হাঁটবে</option>
+                                        <option value="walk_together">অন্য নির্বাচিত চরিত্রের সাথে পাশাপাশি হাঁটবে</option>
+                                        <option value="laugh">হাসবে</option>
+                                        <option value="enter_left">বাম দিক থেকে ঢুকবে</option>
+                                        <option value="enter_right">ডান দিক থেকে ঢুকবে</option>
+                                        <option value="cross_left_to_right">বাম থেকে ডানে পার হবে</option>
+                                        <option value="cross_right_to_left">ডান থেকে বামে পার হবে</option>
+                                      </select>
+                                    </label>
+                                    {actorDraft.motion === 'walk' && (
+                                      <div className="grid grid-cols-2 gap-2">
+                                        {(['startPosition', 'endPosition'] as const).map((field) => (
+                                          <label key={field}>
+                                            <span className="mb-1 block text-[11px] font-semibold text-slate-600">
+                                              {field === 'startPosition' ? 'শুরু' : 'শেষ'}
+                                            </span>
+                                            <select
+                                              value={actorDraft[field]}
+                                              onChange={(event) =>
+                                                updateStoryboardActor(scene.id, actor.id, {
+                                                  [field]: event.target.value as StoryboardPosition,
+                                                })
+                                              }
+                                              className="w-full rounded-md border border-slate-300 bg-white px-2 py-2 text-xs text-slate-900"
+                                            >
+                                              <option value="auto">স্বয়ংক্রিয়</option>
+                                              <option value="left">বামে</option>
+                                              <option value="center">মাঝে</option>
+                                              <option value="right">ডানে</option>
+                                            </select>
+                                          </label>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {hasCrossingMotion && (
+                        <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                          পর্দা এপার-ওপার করবে
+                          <select
+                            value={scene.crossingCount}
+                            onChange={(event) =>
+                              updateStoryboardScene(scene.id, (current) => ({
+                                ...current,
+                                crossingCount: event.target.value === '2' ? 2 : 1,
+                              }))
+                            }
+                            className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900"
+                          >
+                            <option value="1">১ বার</option>
+                            <option value="2">২ বার</option>
+                          </select>
+                        </label>
+                      )}
+                    </section>
+                  );
+                })}
+
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <button
+                    type="button"
+                    onClick={addStoryboardScene}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-800 hover:bg-slate-50"
+                  >
+                    <Plus className="h-4 w-4" />
+                    আরেকটি দৃশ্য যোগ করুন
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCreateStoryboardVideo()}
+                    disabled={isGenerating || isSynthesizingVoices}
+                    className="inline-flex flex-[1.5] items-center justify-center gap-2 rounded-lg bg-indigo-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-indigo-800 disabled:opacity-60"
+                  >
+                    <Film className="h-4 w-4" />
+                    {isGenerating ? 'প্রিভিউ তৈরি হচ্ছে...' : 'প্রিভিউ তৈরি করুন'}
+                  </button>
+                </div>
+              </div>
+            ) : creationMode !== 'auto' ? (
               <div className="space-y-3">
                 <textarea
                   rows={6}
@@ -1082,7 +1932,7 @@ export function VideoStudioView({
             )}
 
             {/* Available Sprite Sheets, Backgrounds & Audio Helper */}
-            {hybridAssets.length > 0 && (
+            {creationMode !== 'storyboard' && hybridAssets.length > 0 && (
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-semibold text-slate-800">
@@ -1334,25 +2184,27 @@ export function VideoStudioView({
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={() => void handleGenerateVideo()}
-              disabled={isGenerating || isSynthesizingVoices}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-3 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap"
-            >
-              <Wand2 className="h-4 w-4" />
-              <span>
-                {isGenerating
-                  ? 'স্ক্রিপ্ট ও দৃশ্য সাজাচ্ছে...'
-                  : isSynthesizingVoices
-                    ? 'লাউড বাংলা ডাবিং ও লিপ-সিংক তৈরি হচ্ছে...'
-                    : creationMode === 'local_script'
-                      ? 'স্ক্রিপ্ট থেকে সরাসরি ভিডিও বানান (AI ছাড়া)'
-                      : creationMode === 'custom_script'
-                        ? 'AI / লোকাল স্ক্রিপ্ট থেকে ভিডিও বানান'
-                        : 'অটো গল্প থেকে ভিডিও বানান'}
-              </span>
-            </button>
+            {creationMode !== 'storyboard' && (
+              <button
+                type="button"
+                onClick={() => void handleGenerateVideo()}
+                disabled={isGenerating || isSynthesizingVoices}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-3 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap"
+              >
+                <Wand2 className="h-4 w-4" />
+                <span>
+                  {isGenerating
+                    ? 'স্ক্রিপ্ট ও দৃশ্য সাজাচ্ছে...'
+                    : isSynthesizingVoices
+                      ? 'লাউড বাংলা ডাবিং ও লিপ-সিংক তৈরি হচ্ছে...'
+                      : creationMode === 'local_script'
+                        ? 'স্ক্রিপ্ট থেকে সরাসরি ভিডিও বানান (AI ছাড়া)'
+                        : creationMode === 'custom_script'
+                          ? 'AI / লোকাল স্ক্রিপ্ট থেকে ভিডিও বানান'
+                          : 'অটো গল্প থেকে ভিডিও বানান'}
+                </span>
+              </button>
+            )}
 
             {statusMsg && (
               <div
@@ -1363,7 +2215,7 @@ export function VideoStudioView({
                 }`}
               >
                 <span>{statusMsg.text}</span>
-                {statusMsg.type === 'err' && !isGenerating && (
+                {creationMode !== 'storyboard' && statusMsg.type === 'err' && !isGenerating && (
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     {canFallbackLocal && customScript.trim() && (
                       <button

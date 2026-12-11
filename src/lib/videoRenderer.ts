@@ -10,6 +10,7 @@ import type {
   VideoTheme,
 } from '../types/comic';
 import { startVideoAudioSession } from './videoAudioEngine';
+import { findActiveTimelineEvent } from './videoTimeline';
 import {
   prepareLipSyncForScript,
   sampleCharacterLipSync,
@@ -156,29 +157,48 @@ function getActiveSpeakerInScene(
   script: VideoScript,
   sceneIndex: number,
   localT: number,
-  scene: VideoScene
+  scene: VideoScene,
+  elapsedSec: number
 ): { charIndex: number; speech: string } | null {
+  const sceneStart = script.scenes
+    .slice(0, sceneIndex)
+    .reduce((sum, item) => sum + Math.max(1.5, item.durationSec), 0);
+  const currentTime = sceneStart + localT;
+  const timelineSpeechEvents = Array.isArray(script.timelineEvents)
+    ? script.timelineEvents.filter((event) => event.dialogueText.trim().length > 0)
+    : [];
+  if (timelineSpeechEvents.length > 0) {
+    const activeEvent = findActiveTimelineEvent(
+      timelineSpeechEvents,
+      currentTime,
+      sceneIndex,
+      true
+    );
+    if (!activeEvent) return null;
+    const charIndex = scene.characters.findIndex(
+      (character) => character.id === activeEvent.character
+    );
+    return charIndex >= 0
+      ? { charIndex, speech: activeEvent.dialogueText }
+      : null;
+  }
+
   const clips = Array.isArray(script.voiceClips)
     ? script.voiceClips.filter((c) => c.sceneIndex === sceneIndex)
     : [];
 
   if (clips.length > 0) {
     for (const clip of clips) {
-      const start = clip.offsetInSceneSec ?? 0.2;
-      const end = start + Math.max(0.8, clip.durationSec);
-      if (localT >= start && localT <= end + 0.15) {
+      const start = clip.offsetInSceneSec ?? 0;
+      const end = start + clip.durationSec;
+      if (localT >= start && localT < end) {
         return { charIndex: clip.charIndex, speech: clip.text };
       }
     }
-    // Outside active clip window, check if near any clip
-    const first = clips[0];
-    if (localT < (first.offsetInSceneSec ?? 0.2)) {
-      return { charIndex: first.charIndex, speech: first.text };
-    }
-    const last = clips[clips.length - 1];
-    return { charIndex: last.charIndex, speech: last.text };
+    return null;
   }
 
+  if (elapsedSec < 0) return null;
   const speakingChars = scene.characters
     .map((c, idx) => ({
       idx,
@@ -1303,7 +1323,8 @@ export function renderVideoFrame(
   script: VideoScript,
   branding: BrandingConfig,
   elapsedSec: number,
-  isLiveAnimating = false
+  isLiveAnimating = false,
+  isExport = false
 ) {
   const { width: w, height: h } = getVideoDimensions(script.aspectRatio);
   const { scene, sceneIndex, localT } = getSceneAtTime(script, elapsedSec);
@@ -1317,7 +1338,13 @@ export function renderVideoFrame(
   ctx.fillRect(0, 0, w, h);
 
   // Active speaker tracking (used for camera framing + audio subtitles)
-  const activeSpeaker = getActiveSpeakerInScene(script, sceneIndex, localT, scene);
+  const activeSpeaker = getActiveSpeakerInScene(
+    script,
+    sceneIndex,
+    localT,
+    scene,
+    elapsedSec
+  );
   const activeSpeakerCharacter = activeSpeaker
     ? scene.characters[activeSpeaker.charIndex]
     : undefined;
@@ -1362,6 +1389,17 @@ export function renderVideoFrame(
   } else if (scene.camera === 'shake') {
     shakeX = Math.sin(elapsedSec * 42) * 8;
     shakeY = Math.cos(elapsedSec * 36) * 6;
+  }
+  if (
+    activeSpeakerPose &&
+    scene.camera !== 'zoom_left' &&
+    scene.camera !== 'zoom_right' &&
+    scene.camera !== 'zoom_center' &&
+    scene.camera !== 'shake'
+  ) {
+    targetCamScale = 1.045 + kenBurnsDrift * 0.7;
+    targetFocusX = activeSpeakerPose.x * w;
+    targetFocusY = h * 0.54;
   }
 
   let camScale = 1 + (targetCamScale - 1) * camEase;
@@ -1465,20 +1503,59 @@ export function renderVideoFrame(
       defaultFacing = -1;
     }
 
+    const sceneStart = script.scenes
+      .slice(0, sceneIndex)
+      .reduce((sum, item) => sum + Math.max(1.5, item.durationSec), 0);
+    const timelineTime = sceneStart + localT;
+    const activeActionEvent = findActiveTimelineEvent(
+      script.timelineEvents?.filter((event) => event.character === char.id && !event.dialogueText),
+      timelineTime,
+      sceneIndex
+    );
+    const actionEvent = activeActionEvent;
+    const renderChar = actionEvent ? { ...char, action: actionEvent.action } : char;
     const isSpeaking = activeSpeaker?.charIndex === idx;
     const lip = sampleCharacterLipSync(script, sceneIndex, idx, localT, isSpeaking);
     let rigPose =
-      char.action !== 'dramatic_closeup'
-        ? interpolateCharacterKeyframes(char, tNorm, defaultXNorm, defaultFacing)
+      renderChar.action !== 'dramatic_closeup'
+        ? interpolateCharacterKeyframes(renderChar, tNorm, defaultXNorm, defaultFacing)
         : null;
 
     const hasIntentionalOffscreenMotion =
-      Array.isArray(char.keyframes) &&
-      char.keyframes.length >= 2 &&
-      (char.keyframes[0].x < 0.05 ||
-        char.keyframes[0].x > 0.95 ||
-        char.keyframes[char.keyframes.length - 1].x < 0.05 ||
-        char.keyframes[char.keyframes.length - 1].x > 0.95);
+      (Array.isArray(char.keyframes) &&
+        char.keyframes.length >= 2 &&
+        (char.keyframes[0].x < 0.05 ||
+          char.keyframes[0].x > 0.95 ||
+          char.keyframes[char.keyframes.length - 1].x < 0.05 ||
+          char.keyframes[char.keyframes.length - 1].x > 0.95)) ||
+      Boolean(
+        actionEvent &&
+          (actionEvent.startX < 0.05 ||
+            actionEvent.startX > 0.95 ||
+            actionEvent.endX < 0.05 ||
+            actionEvent.endX > 0.95)
+      );
+
+    if (
+      rigPose &&
+      actionEvent &&
+      /(walk|run)/.test(actionEvent.action) &&
+      Math.abs(actionEvent.endX - actionEvent.startX) > 0.005
+    ) {
+      const progress = Math.max(
+        0,
+        Math.min(
+          1,
+          (timelineTime - actionEvent.startTime) /
+            Math.max(0.001, actionEvent.endTime - actionEvent.startTime)
+        )
+      );
+      rigPose = {
+        ...rigPose,
+        x: actionEvent.startX + (actionEvent.endX - actionEvent.startX) * progress,
+        isMoving: true,
+      };
+    }
 
     // Keep static speaking character visible on stage unless entering/exiting/rolling offscreen
     if (
@@ -1492,10 +1569,17 @@ export function renderVideoFrame(
     }
 
     const effectiveXNorm = rigPose ? rigPose.x : defaultXNorm;
+    const transitionAlpha = hasIntentionalOffscreenMotion
+      ? Math.min(
+          1,
+          Math.max(0, Math.min(1, (effectiveXNorm + 0.12) / 0.12)),
+          Math.max(0, Math.min(1, (1.12 - effectiveXNorm) / 0.12))
+        )
+      : 1;
     const effectiveYPx = rigPose ? groundY - Math.max(0, rigPose.y) * (h * 0.42) : groundY;
     resolvedCharacterPositions.push({ xNorm: effectiveXNorm, yPx: effectiveYPx });
 
-    const actStr = String(char.action || '').toLowerCase();
+    const actStr = String(renderChar.action || '').toLowerCase();
     const isMovingFast =
       Boolean(rigPose?.isMoving) ||
       /(run|flee|chase|charge|attack|jump|দৌড়|তাড়া|গুঁতো|লাফ)/.test(actStr);
@@ -1510,8 +1594,10 @@ export function renderVideoFrame(
       );
     }
 
-    const spriteAsset = resolveSpriteAssetForCharacter(char, scene.captionTop);
-    const isSpriteActor = Boolean(spriteAsset) || Boolean(char.inlineSvg);
+    const spriteAsset = resolveSpriteAssetForCharacter(renderChar, scene.captionTop);
+    const isSpriteActor = Boolean(spriteAsset) || Boolean(renderChar.inlineSvg);
+    ctx.save();
+    ctx.globalAlpha *= transitionAlpha;
 
     if (isSpriteActor) {
       const effectivePose = rigPose ?? {
@@ -1529,13 +1615,13 @@ export function renderVideoFrame(
         vibrate: 0,
         scale: 1,
         heldProp: 'none' as const,
-        expression: char.expression,
+        expression: renderChar.expression,
         isMoving: false,
       };
       if (spriteAsset && isVideoAssetFormat(spriteAsset.format)) {
         drawVideoActor(
           ctx,
-          char,
+          renderChar,
           spriteAsset,
           effectivePose,
           w,
@@ -1547,14 +1633,15 @@ export function renderVideoFrame(
           lip,
           isSpeaking
         );
+        ctx.restore();
         return;
       }
       const spriteImg =
-        getLoadedInlineSvgSync(char.inlineSvg) ||
+        getLoadedInlineSvgSync(renderChar.inlineSvg) ||
         getLoadedImageSync(spriteAsset?.url);
       drawSpriteSheetActor(
         ctx,
-        char,
+        renderChar,
         spriteAsset,
         spriteImg,
         effectivePose,
@@ -1567,13 +1654,14 @@ export function renderVideoFrame(
         lip,
         isSpeaking
       );
+      ctx.restore();
       return;
     }
 
     if (rigPose) {
       drawArticulatedRigCharacter(
         ctx,
-        char,
+        renderChar,
         rigPose,
         w,
         groundY,
@@ -1583,13 +1671,14 @@ export function renderVideoFrame(
         isStick,
         characterBaseScale
       );
+      ctx.restore();
       return;
     }
 
     if (isStick) {
       drawStickMemeCharacter(
         ctx,
-        char,
+        renderChar,
         defaultXNorm * w,
         groundY,
         defaultFacing,
@@ -1602,13 +1691,14 @@ export function renderVideoFrame(
     } else {
       drawColoredCartoonCharacter(
         ctx,
-        char,
+        renderChar,
         defaultXNorm * w,
         groundY,
         defaultFacing,
         lip
       );
     }
+    ctx.restore();
   });
 
   // Render scene visual effects anchored to target characters
@@ -1632,7 +1722,7 @@ export function renderVideoFrame(
 
   // Top Viral Hook Banner (Stick-Meme style: crisp white rounded box with black outline)
   const hookText = (script.hookBanner || script.title || '').trim();
-  if (hookText) {
+  if (!isExport && hookText) {
     ctx.save();
     ctx.font = '700 28px "Hind Siliguri", "Plus Jakarta Sans", sans-serif';
     const boxW = Math.min(w - 56, Math.max(320, ctx.measureText(hookText).width + 64));
@@ -1663,31 +1753,70 @@ export function renderVideoFrame(
 
   // Scene top label below hook (auto-wrapped inside crisp pill so long lines never clip horizontally)
   if (
+    !isExport &&
     scene.captionTop &&
     shouldRenderSceneCaption(scene.captionTop, activeSubtitleText)
   ) {
+    const targetIndex = scene.captionTargetCharacterId
+      ? scene.characters.findIndex((character) => character.id === scene.captionTargetCharacterId)
+      : -1;
+    const targetPosition =
+      targetIndex >= 0 ? resolvedCharacterPositions[targetIndex] : undefined;
+
     ctx.save();
     ctx.font = '700 20px "Hind Siliguri", "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const capLines = wrapTextLines(ctx, scene.captionTop, w - 96).slice(0, 2);
+    const capWidthLimit = targetPosition ? Math.min(w - 64, 280) : w - 96;
+    const capLines = wrapTextLines(ctx, scene.captionTop, capWidthLimit).slice(0, 2);
     const maxCapLineW = capLines.reduce((mx, ln) => Math.max(mx, ctx.measureText(ln).width), 0);
     const lineH = 26;
     const capH = capLines.length * lineH + 14;
-    const topY = 106;
-    if (!isStick) {
+
+    if (targetPosition) {
+      const capW = Math.min(w - 32, Math.max(120, maxCapLineW + 32));
+      const centerX = Math.max(
+        capW / 2 + 16,
+        Math.min(w - capW / 2 - 16, targetPosition.xNorm * w)
+      );
+      const boxX = centerX - capW / 2;
+      const boxY = Math.max(132, targetPosition.yPx - h * 0.44 - capH - 18);
+      const tailX = Math.max(
+        boxX + 18,
+        Math.min(boxX + capW - 18, targetPosition.xNorm * w)
+      );
+      ctx.beginPath();
+      ctx.moveTo(tailX - 9, boxY + capH - 1);
+      ctx.lineTo(tailX, boxY + capH + 13);
+      ctx.lineTo(tailX + 9, boxY + capH - 1);
+      ctx.closePath();
+      ctx.fillStyle = isStick ? '#FFFFFF' : 'rgba(15, 23, 42, 0.9)';
+      ctx.fill();
+      ctx.strokeStyle = isStick ? '#111827' : 'rgba(255, 255, 255, 0.9)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      drawRoundedRect(ctx, boxX, boxY, capW, capH, 14);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = isStick ? '#111827' : '#FFFFFF';
+      capLines.forEach((line, index) => {
+        ctx.fillText(line, centerX, boxY + 7 + lineH * (index + 0.5));
+      });
+    } else if (!isStick) {
       const capW = Math.min(w - 48, Math.max(220, maxCapLineW + 44));
+      const topY = 106;
       ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
       drawRoundedRect(ctx, (w - capW) / 2, topY, capW, capH, capLines.length > 1 ? 16 : 999);
       ctx.fill();
       ctx.fillStyle = '#FFFFFF';
-      capLines.forEach((ln, idx) => {
-        ctx.fillText(ln, w / 2, topY + 7 + lineH * (idx + 0.5));
+      capLines.forEach((line, index) => {
+        ctx.fillText(line, w / 2, topY + 7 + lineH * (index + 0.5));
       });
     } else {
+      const topY = 106;
       ctx.fillStyle = 'rgba(17, 24, 39, 0.72)';
-      capLines.forEach((ln, idx) => {
-        ctx.fillText(ln, w / 2, topY + 7 + lineH * (idx + 0.5));
+      capLines.forEach((line, index) => {
+        ctx.fillText(line, w / 2, topY + 7 + lineH * (index + 0.5));
       });
     }
     ctx.restore();
@@ -1728,9 +1857,12 @@ export function renderVideoFrame(
           (c) => c.sceneIndex === sceneIndex && c.charIndex === activeSpeaker.charIndex
         )
       : [];
-    const activeClip = activeClips[0];
-    const clipStart = activeClip?.offsetInSceneSec ?? 0.22;
-    const clipDur = Math.max(0.6, activeClip?.durationSec ?? Math.max(1.2, scene.durationSec - clipStart));
+    const activeClip = activeClips.find((clip) => {
+      const start = clip.offsetInSceneSec ?? 0;
+      return localT >= start && localT < start + clip.durationSec;
+    });
+    const clipStart = activeClip?.offsetInSceneSec ?? 0;
+    const clipDur = activeClip?.durationSec ?? Math.max(1.2, scene.durationSec - clipStart);
     const speechProgress = Math.max(0, Math.min(0.999, (localT - clipStart) / clipDur));
     const speakerPrefix = activeSpeakerCharacter ? `${activeSpeakerCharacter.name}:` : '';
     const speechWords = activeSpeaker.speech.trim().split(/\s+/).filter(Boolean);
@@ -1850,7 +1982,7 @@ export async function recordVideoFromScript(
       : undefined;
 
   // Render initial frame before starting capture so frame 0 is never blank
-  renderVideoFrame(ctx, script, branding, 0, true);
+  renderVideoFrame(ctx, script, branding, 0, true, true);
 
   const recorderOpts: MediaRecorderOptions = {
     videoBitsPerSecond: 3_200_000,
@@ -1882,7 +2014,6 @@ export async function recordVideoFromScript(
   });
 
   recorder.start(250);
-  const startTimeMs = performance.now();
   const videoTrack = canvasStream.getVideoTracks()[0] as
     | (MediaStreamTrack & { requestFrame?: () => void })
     | undefined;
@@ -1901,11 +2032,11 @@ export async function recordVideoFromScript(
     const pumpFrame = () => {
       if (finished) return;
       const now = performance.now();
-      const elapsedSec = (now - startTimeMs) / 1000;
+      const elapsedSec = audioSession.getCurrentTime();
       if (elapsedSec >= totalSec) {
         finished = true;
         cleanup();
-        renderVideoFrame(ctx, script, branding, totalSec - 0.01, true);
+        renderVideoFrame(ctx, script, branding, totalSec - 0.01, true, true);
         videoTrack?.requestFrame?.();
         onProgress?.(82, 'MP4 ফরম্যাটে প্রসেস হচ্ছে...');
         resolve();
@@ -1913,7 +2044,7 @@ export async function recordVideoFromScript(
       }
       if (now - lastDrawMs < 24) return;
       lastDrawMs = now;
-      renderVideoFrame(ctx, script, branding, elapsedSec, true);
+      renderVideoFrame(ctx, script, branding, elapsedSec, true, true);
       videoTrack?.requestFrame?.();
       const pct = Math.min(80, Math.round((elapsedSec / totalSec) * 80));
       onProgress?.(pct, 'ভিডিও ফ্রেম রেকর্ড হচ্ছে...');

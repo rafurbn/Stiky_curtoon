@@ -8,6 +8,7 @@ import {
 export interface AudioSession {
   stream: MediaStream;
   stop: () => void;
+  getCurrentTime: () => number;
   activeCustomAudioCount?: number;
   failedCustomAudioCount?: number;
 }
@@ -752,6 +753,7 @@ export async function startVideoAudioSession(
     stream: dest.stream,
     activeCustomAudioCount,
     failedCustomAudioCount,
+    getCurrentTime: () => startOffsetSec + Math.max(0, ctx.currentTime - baseTime),
     stop: () => {
       if (stopped) return;
       stopped = true;
