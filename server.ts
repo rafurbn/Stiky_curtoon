@@ -3143,7 +3143,8 @@ AVAILABLE ASSET CATALOG (USER-UPLOADED + BUILT-IN — UNLIMITED CUSTOM SHEETS SU
 - FULL Sprite-Sheet Catalog ("spriteAssetId" when kind="sprite_actor"): ${availableSpriteActors || 'none'}
 
 ANIMATION & KEYFRAME DIRECTION RULES:
-- Canvas coordinates: x = 0.0 (left edge) to 1.0 (right edge), center = 0.5. Keep stationary/talking characters calm at fixed x between 0.20 and 0.80 (same x at t=0 and t=1, parallax: 0); for walking/running/flying/entrances animate x smoothly and leave comfortable spacing (>= 0.35) between chasing actors.
+- Canvas coordinates: x = 0.0 (left edge) to 1.0 (right edge), center = 0.5. Keep stationary/talking characters calm at fixed x between 0.20 and 0.80 (same x at t=0 and t=1, parallax: 0); keep their centers at least 0.42 apart so faces and bodies do not overlap. For walking/running/flying/entrances animate x smoothly and leave comfortable spacing (>= 0.35) between chasing actors except for an explicitly described physical interaction.
+- Keep each scene captionTop accurate for the entire shot; omit it if the action or setting changes within the shot. Use a short visual description, not a stale narration label or stage direction.
 - Movement continuity: A moving character faces the direction it travels (facing: 1 right, -1 left).
 - Vertical y: Use y = 0.0 for ground actions (standing, sitting, walking, running); use positive y (+0.12 to +0.55) for jumping, climbing, flying, or elevated surfaces, and rotationDeg when rolling/falling.
 - For sprite_actor: Leave "spriteFrame" UNSET unless intentionally holding a single frozen pose.

@@ -356,6 +356,9 @@ export interface VideoCharacterState {
   keyframes?: CharacterKeyframe[];
   kind?: CharacterKind;
   spriteAssetId?: string;
+  lipSyncMouthOffsetX?: number;
+  lipSyncMouthOffsetY?: number;
+  lipSyncMouthScale?: number;
   outfitStyle?: OutfitStyle;
   inlineSvg?: string;
 }

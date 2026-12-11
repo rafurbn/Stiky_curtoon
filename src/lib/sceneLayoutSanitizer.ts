@@ -250,7 +250,7 @@ export function enforceUniversalSceneSanity<T extends Record<string, unknown>>(
     }
 
     if (stationaryIndices.length >= 2) {
-      const minGap = charCount >= 3 ? 0.27 : 0.34;
+      const minGap = charCount >= 3 ? 0.3 : 0.42;
       let needsSpacingFix = false;
       for (let i = 0; i < stationaryIndices.length; i++) {
         const xi = Number(((normalizedChars[stationaryIndices[i]].keyframes as Array<Record<string, unknown>>)[0]?.x) ?? 0.5);

@@ -12,6 +12,7 @@ import type {
 import { startVideoAudioSession } from './videoAudioEngine';
 import { findActiveTimelineEvent } from './videoTimeline';
 import {
+  getAnalyzedLipSyncDuration,
   prepareLipSyncForScript,
   sampleCharacterLipSync,
   type LipSyncSample,
@@ -19,13 +20,20 @@ import {
 import {
   drawAnimatedMouth,
   drawArticulatedRigCharacter,
+  drawLipSyncMouthGuide,
   drawSceneVisualEffects,
   drawSpriteSheetActor,
   drawVideoActor,
   interpolateCharacterKeyframes,
 } from './keyframeRigRenderer';
 import {
+  findActiveVoiceClip,
+  getCustomAudioOffsetSec,
+  getLipSyncMouthSettings,
+  getOutroFadeAlpha,
   getPortraitCharacterScale,
+  getVoiceClipDurationSec,
+  getVoiceClipStartSec,
   shouldRenderSceneCaption,
 } from './videoComposition';
 import {
@@ -37,6 +45,7 @@ import {
   loadImageFromUrl,
   preloadScriptAssets,
   refreshAssetCatalog,
+  resolveAssetUrlWithBackup,
   resolveSpriteAssetForCharacter,
 } from './hybridSpriteCatalog';
 
@@ -188,11 +197,56 @@ function getActiveSpeakerInScene(
     : [];
 
   if (clips.length > 0) {
-    for (const clip of clips) {
-      const start = clip.offsetInSceneSec ?? 0;
-      const end = start + clip.durationSec;
-      if (localT >= start && localT < end) {
-        return { charIndex: clip.charIndex, speech: clip.text };
+    const activeClip = findActiveVoiceClip(clips, sceneIndex, localT);
+    if (activeClip && scene.characters[activeClip.charIndex]) {
+      return { charIndex: activeClip.charIndex, speech: activeClip.text };
+    }
+
+    for (let charIndex = 0; charIndex < scene.characters.length; charIndex++) {
+      const char = scene.characters[charIndex];
+      const customSrc =
+        char.customAudioDataUrl ||
+        resolveAssetUrlWithBackup(char.customAudioUrl, char.customAudioAssetId);
+      if (!customSrc) continue;
+
+      const duration = getAnalyzedLipSyncDuration(
+        customSrc,
+        sceneIndex,
+        charIndex,
+        char.speech || ''
+      );
+      if (duration === undefined) continue;
+      const start = getCustomAudioOffsetSec(scene.durationSec, charIndex);
+      if (localT >= start && localT < start + duration) {
+        return { charIndex, speech: char.speech || '' };
+      }
+    }
+
+    return null;
+  }
+
+  if (
+    scene.characters.some(
+      (char) => char.customAudioDataUrl || char.customAudioUrl || char.customAudioAssetId
+    )
+  ) {
+    for (let charIndex = 0; charIndex < scene.characters.length; charIndex++) {
+      const char = scene.characters[charIndex];
+      const customSrc =
+        char.customAudioDataUrl ||
+        resolveAssetUrlWithBackup(char.customAudioUrl, char.customAudioAssetId);
+      if (!customSrc) continue;
+
+      const duration = getAnalyzedLipSyncDuration(
+        customSrc,
+        sceneIndex,
+        charIndex,
+        char.speech || ''
+      );
+      if (duration === undefined) continue;
+      const start = getCustomAudioOffsetSec(scene.durationSec, charIndex);
+      if (localT >= start && localT < start + duration) {
+        return { charIndex, speech: char.speech || '' };
       }
     }
     return null;
@@ -477,7 +531,8 @@ function drawStickMemeCharacter(
   localT: number,
   sceneDur: number,
   lip: LipSyncSample,
-  scale = 1
+  scale = 1,
+  showLipSyncGuide = false
 ) {
   ctx.save();
   ctx.strokeStyle = '#111827';
@@ -569,7 +624,21 @@ function drawStickMemeCharacter(
     ctx.stroke();
 
     // Audio-reactive dramatic shouting mouth
-    drawAnimatedMouth(ctx, 0, 56, lip, 'angry', 36, 44);
+    const mouthSettings = getLipSyncMouthSettings(char);
+    const mouthX = mouthSettings.offsetX * 192;
+    const mouthY = 56 + mouthSettings.offsetY * 224;
+    const mouthW = 36 * mouthSettings.scale;
+    const mouthH = 44 * mouthSettings.scale;
+    drawAnimatedMouth(
+      ctx,
+      mouthX,
+      mouthY,
+      lip,
+      'angry',
+      mouthW,
+      mouthH
+    );
+    if (showLipSyncGuide) drawLipSyncMouthGuide(ctx, mouthX, mouthY, mouthW, mouthH);
 
     ctx.restore();
     return;
@@ -889,7 +958,21 @@ function drawStickMemeCharacter(
 
   // Audio-reactive multi-viseme mouth + subtle speech bounce
   const talkHeadLift = lip.openness > 0.15 ? -lip.openness * 3.5 : 0;
-  drawAnimatedMouth(ctx, eyeOffsetX, headY + 20 + talkHeadLift, lip, char.expression, 15, 19);
+  const mouthSettings = getLipSyncMouthSettings(char);
+  const mouthX = eyeOffsetX + mouthSettings.offsetX * 76;
+  const mouthY = headY + 20 + talkHeadLift + mouthSettings.offsetY * 76;
+  const mouthW = 15 * mouthSettings.scale;
+  const mouthH = 19 * mouthSettings.scale;
+  drawAnimatedMouth(
+    ctx,
+    mouthX,
+    mouthY,
+    lip,
+    char.expression,
+    mouthW,
+    mouthH
+  );
+  if (showLipSyncGuide) drawLipSyncMouthGuide(ctx, mouthX, mouthY, mouthW, mouthH);
 
   ctx.restore();
 }
@@ -1264,7 +1347,8 @@ function drawColoredCartoonCharacter(
   baseX: number,
   groundY: number,
   facing: 1 | -1,
-  lip: LipSyncSample
+  lip: LipSyncSample,
+  showLipSyncGuide = false
 ) {
   const look = getCharacterAppearance(char.id);
   ctx.save();
@@ -1309,7 +1393,21 @@ function drawColoredCartoonCharacter(
   ctx.fill();
 
   // Audio-reactive viseme mouth
-  drawAnimatedMouth(ctx, ex, -196, lip, char.expression, 13, 16);
+  const mouthSettings = getLipSyncMouthSettings(char);
+  const mouthX = ex + mouthSettings.offsetX * 76;
+  const mouthY = -196 + mouthSettings.offsetY * 76;
+  const mouthW = 13 * mouthSettings.scale;
+  const mouthH = 16 * mouthSettings.scale;
+  drawAnimatedMouth(
+    ctx,
+    mouthX,
+    mouthY,
+    lip,
+    char.expression,
+    mouthW,
+    mouthH
+  );
+  if (showLipSyncGuide) drawLipSyncMouthGuide(ctx, mouthX, mouthY, mouthW, mouthH);
 
   ctx.restore();
 }
@@ -1324,7 +1422,8 @@ export function renderVideoFrame(
   branding: BrandingConfig,
   elapsedSec: number,
   isLiveAnimating = false,
-  isExport = false
+  isExport = false,
+  showLipSyncGuide = false
 ) {
   const { width: w, height: h } = getVideoDimensions(script.aspectRatio);
   const { scene, sceneIndex, localT } = getSceneAtTime(script, elapsedSec);
@@ -1514,8 +1613,9 @@ export function renderVideoFrame(
     );
     const actionEvent = activeActionEvent;
     const renderChar = actionEvent ? { ...char, action: actionEvent.action } : char;
-    const isSpeaking = activeSpeaker?.charIndex === idx;
-    const lip = sampleCharacterLipSync(script, sceneIndex, idx, localT, isSpeaking);
+    const isActiveSpeaker = activeSpeaker?.charIndex === idx;
+    const lip = sampleCharacterLipSync(script, sceneIndex, idx, localT, isActiveSpeaker);
+    const isSpeaking = isActiveSpeaker || Boolean(lip.speechActive);
     let rigPose =
       renderChar.action !== 'dramatic_closeup'
         ? interpolateCharacterKeyframes(renderChar, tNorm, defaultXNorm, defaultFacing)
@@ -1631,7 +1731,8 @@ export function renderVideoFrame(
           isLiveAnimating,
           characterBaseScale,
           lip,
-          isSpeaking
+          isSpeaking,
+          showLipSyncGuide
         );
         ctx.restore();
         return;
@@ -1652,7 +1753,8 @@ export function renderVideoFrame(
         tNorm,
         characterBaseScale,
         lip,
-        isSpeaking
+        isSpeaking,
+        showLipSyncGuide
       );
       ctx.restore();
       return;
@@ -1669,7 +1771,8 @@ export function renderVideoFrame(
         elapsedSec,
         lip,
         isStick,
-        characterBaseScale
+        characterBaseScale,
+        showLipSyncGuide
       );
       ctx.restore();
       return;
@@ -1686,7 +1789,8 @@ export function renderVideoFrame(
         localT,
         scene.durationSec,
         lip,
-        characterBaseScale
+        characterBaseScale,
+        showLipSyncGuide
       );
     } else {
       drawColoredCartoonCharacter(
@@ -1695,7 +1799,8 @@ export function renderVideoFrame(
         defaultXNorm * w,
         groundY,
         defaultFacing,
-        lip
+        lip,
+        showLipSyncGuide
       );
     }
     ctx.restore();
@@ -1852,17 +1957,31 @@ export function renderVideoFrame(
         : '700 27px "Hind Siliguri", "Plus Jakarta Sans", sans-serif';
 
     // Estimate active word index synced to voice clip timeline
-    const activeClips = Array.isArray(script.voiceClips)
-      ? script.voiceClips.filter(
-          (c) => c.sceneIndex === sceneIndex && c.charIndex === activeSpeaker.charIndex
-        )
-      : [];
-    const activeClip = activeClips.find((clip) => {
-      const start = clip.offsetInSceneSec ?? 0;
-      return localT >= start && localT < start + clip.durationSec;
-    });
-    const clipStart = activeClip?.offsetInSceneSec ?? 0;
-    const clipDur = activeClip?.durationSec ?? Math.max(1.2, scene.durationSec - clipStart);
+    const activeClip = Array.isArray(script.voiceClips)
+      ? findActiveVoiceClip(script.voiceClips, sceneIndex, localT)
+      : null;
+    const matchingClip =
+      activeClip?.charIndex === activeSpeaker.charIndex ? activeClip : null;
+    const activeCharacter = scene.characters[activeSpeaker.charIndex];
+    const customAudioSrc =
+      activeCharacter?.customAudioDataUrl ||
+      resolveAssetUrlWithBackup(
+        activeCharacter?.customAudioUrl,
+        activeCharacter?.customAudioAssetId
+      );
+    const clipStart = matchingClip
+      ? getVoiceClipStartSec(matchingClip)
+      : getCustomAudioOffsetSec(scene.durationSec, activeSpeaker.charIndex);
+    const clipDur = matchingClip
+      ? getVoiceClipDurationSec(matchingClip)
+      : customAudioSrc
+        ? getAnalyzedLipSyncDuration(
+            customAudioSrc,
+            sceneIndex,
+            activeSpeaker.charIndex,
+            activeCharacter?.speech || ''
+          ) ?? Math.max(0.01, scene.durationSec - clipStart)
+        : Math.max(0.01, scene.durationSec - clipStart);
     const speechProgress = Math.max(0, Math.min(0.999, (localT - clipStart) / clipDur));
     const speakerPrefix = activeSpeakerCharacter ? `${activeSpeakerCharacter.name}:` : '';
     const speechWords = activeSpeaker.speech.trim().split(/\s+/).filter(Boolean);
@@ -1931,6 +2050,20 @@ export function renderVideoFrame(
     });
     ctx.restore();
   }
+
+  const outroFadeAlpha = getOutroFadeAlpha(
+    localT,
+    scene.durationSec,
+    sceneIndex,
+    script.scenes.length
+  );
+  if (outroFadeAlpha > 0) {
+    ctx.save();
+    ctx.globalAlpha = outroFadeAlpha;
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
 }
 
 /* ============================================================================
@@ -1961,13 +2094,56 @@ export async function recordVideoFromScript(
     0
   );
 
-  // Start silent-to-speaker audio session routed purely to MediaStream for clean capture
-  const audioSession = await startVideoAudioSession(script, 0, true);
-  const canvasStream = canvas.captureStream(30);
-  const combinedStream = new MediaStream([
-    ...canvasStream.getVideoTracks(),
-    ...audioSession.stream.getAudioTracks(),
-  ]);
+  let canvasStream: MediaStream;
+  let videoTrack: (MediaStreamTrack & { requestFrame?: () => void }) | undefined;
+  try {
+    const manualStream = canvas.captureStream(0);
+    const manualTrack = manualStream.getVideoTracks()[0] as
+      | (MediaStreamTrack & { requestFrame?: () => void })
+      | undefined;
+    if (manualTrack?.requestFrame) {
+      canvasStream = manualStream;
+      videoTrack = manualTrack;
+    } else {
+      manualStream.getTracks().forEach((track) => track.stop());
+      canvasStream = canvas.captureStream(30);
+      videoTrack = canvasStream.getVideoTracks()[0] as
+        | (MediaStreamTrack & { requestFrame?: () => void })
+        | undefined;
+    }
+  } catch {
+    canvasStream = canvas.captureStream(30);
+    videoTrack = canvasStream.getVideoTracks()[0] as
+      | (MediaStreamTrack & { requestFrame?: () => void })
+      | undefined;
+  }
+  const exportFps = 30;
+  const frameDurationMs = 1000 / exportFps;
+  const frameCount = Math.max(1, Math.ceil(totalSec * exportFps));
+
+  // Render initial frame before starting capture so frame 0 is never blank
+  renderVideoFrame(ctx, script, branding, 0, true);
+  videoTrack?.requestFrame?.();
+
+  let audioSession: Awaited<ReturnType<typeof startVideoAudioSession>>;
+  try {
+    audioSession = await startVideoAudioSession(script, 0, true);
+  } catch (error) {
+    canvasStream.getTracks().forEach((track) => track.stop());
+    throw error;
+  }
+
+  let combinedStream: MediaStream;
+  try {
+    combinedStream = new MediaStream([
+      ...canvasStream.getVideoTracks(),
+      ...audioSession.stream.getAudioTracks(),
+    ]);
+  } catch (error) {
+    audioSession.stop();
+    canvasStream.getTracks().forEach((track) => track.stop());
+    throw error;
+  }
 
   const preferredMimes = [
     'video/webm;codecs=vp9,opus',
@@ -1981,9 +2157,6 @@ export async function recordVideoFromScript(
       ? preferredMimes.find((m) => MediaRecorder.isTypeSupported(m))
       : undefined;
 
-  // Render initial frame before starting capture so frame 0 is never blank
-  renderVideoFrame(ctx, script, branding, 0, true, true);
-
   const recorderOpts: MediaRecorderOptions = {
     videoBitsPerSecond: 3_200_000,
     audioBitsPerSecond: 128_000,
@@ -1991,9 +2164,15 @@ export async function recordVideoFromScript(
   };
   let recorder: MediaRecorder;
   try {
-    recorder = new MediaRecorder(combinedStream, recorderOpts);
-  } catch {
-    recorder = new MediaRecorder(combinedStream);
+    try {
+      recorder = new MediaRecorder(combinedStream, recorderOpts);
+    } catch {
+      recorder = new MediaRecorder(combinedStream);
+    }
+  } catch (error) {
+    audioSession.stop();
+    canvasStream.getTracks().forEach((track) => track.stop());
+    throw error;
   }
   const actualMime = recorder.mimeType || supportedMime || 'video/webm';
 
@@ -2014,60 +2193,49 @@ export async function recordVideoFromScript(
   });
 
   recorder.start(250);
-  const videoTrack = canvasStream.getVideoTracks()[0] as
-    | (MediaStreamTrack & { requestFrame?: () => void })
-    | undefined;
-
-  await new Promise<void>((resolve) => {
-    let finished = false;
-    let rafId = 0;
-    let timerId = 0;
-    let lastDrawMs = -100;
-
+  let finished = false;
+  let timeoutId = 0;
+  let lastDrawMs = -Infinity;
+  await new Promise<void>((resolve, reject) => {
     const cleanup = () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      if (timerId) window.clearInterval(timerId);
+      if (timeoutId) window.clearTimeout(timeoutId);
     };
-
     const pumpFrame = () => {
       if (finished) return;
-      const now = performance.now();
-      const elapsedSec = audioSession.getCurrentTime();
-      if (elapsedSec >= totalSec) {
-        finished = true;
-        cleanup();
-        renderVideoFrame(ctx, script, branding, totalSec - 0.01, true, true);
+      try {
+        const now = performance.now();
+        const elapsedSec = audioSession.getCurrentTime();
+        if (elapsedSec >= totalSec) {
+          finished = true;
+          cleanup();
+          renderVideoFrame(ctx, script, branding, totalSec - 0.01, true, true);
+          videoTrack?.requestFrame?.();
+          onProgress?.(82, 'MP4 ফরম্যাটে প্রসেস হচ্ছে...');
+          resolve();
+          return;
+        }
+        if (now - lastDrawMs < frameDurationMs) {
+          timeoutId = window.setTimeout(pumpFrame, frameDurationMs);
+          return;
+        }
+        lastDrawMs = now;
+        renderVideoFrame(ctx, script, branding, elapsedSec, true, true);
         videoTrack?.requestFrame?.();
-        onProgress?.(82, 'MP4 ফরম্যাটে প্রসেস হচ্ছে...');
-        resolve();
-        return;
-      }
-      if (now - lastDrawMs < 24) return;
-      lastDrawMs = now;
-      renderVideoFrame(ctx, script, branding, elapsedSec, true, true);
-      videoTrack?.requestFrame?.();
-      const pct = Math.min(80, Math.round((elapsedSec / totalSec) * 80));
-      onProgress?.(pct, 'ভিডিও ফ্রেম রেকর্ড হচ্ছে...');
-    };
-
-    const rafLoop = () => {
-      pumpFrame();
-      if (!finished) {
-        rafId = requestAnimationFrame(rafLoop);
+        const pct = Math.min(80, Math.round((elapsedSec / totalSec) * 80));
+        onProgress?.(pct, 'ভিডিও ফ্রেম রেকর্ড হচ্ছে...');
+        timeoutId = window.setTimeout(pumpFrame, frameDurationMs);
+      } catch (error) {
+        cleanup();
+        reject(error);
       }
     };
-
-    // Dual pump (rAF + 33ms interval) guarantees frames never freeze even if tab throttles rAF
-    timerId = window.setInterval(pumpFrame, 33);
-    rafId = requestAnimationFrame(rafLoop);
+    timeoutId = window.setTimeout(pumpFrame, frameDurationMs);
   });
 
-  if (recorder.state !== 'inactive') {
-    recorder.stop();
-  }
+  if (recorder.state !== 'inactive') recorder.stop();
   const rawBlob = await stoppedPromise;
   audioSession.stop();
-  canvasStream.getTracks().forEach((t) => t.stop());
+  canvasStream.getTracks().forEach((track) => track.stop());
 
   if (!rawBlob || rawBlob.size < 256) {
     throw new Error('রেকর্ড করা ভিডিও খালি এসেছে। অনুগ্রহ করে আবার চেষ্টা করুন।');

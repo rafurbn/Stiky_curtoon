@@ -12,6 +12,7 @@ import {
   getProcessedVideoActorFrame,
   getSpriteSheetMetrics,
 } from './hybridSpriteCatalog';
+import { getLipSyncMouthSettings } from './videoComposition';
 
 export interface InterpolatedPose {
   x: number;
@@ -74,6 +75,40 @@ function drawFeatheredSkinPatch(
   ctx.restore();
 }
 
+export function drawLipSyncMouthGuide(
+  ctx: CanvasRenderingContext2D,
+  mx: number,
+  my: number,
+  mouthW: number,
+  mouthH: number
+) {
+  ctx.save();
+  ctx.strokeStyle = '#22D3EE';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 3]);
+  ctx.beginPath();
+  ctx.ellipse(
+    mx,
+    my,
+    Math.max(6, mouthW * 1.55),
+    Math.max(6, mouthH * 1.25),
+    0,
+    0,
+    Math.PI * 2
+  );
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = '#FACC15';
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.moveTo(mx - 4, my);
+  ctx.lineTo(mx + 4, my);
+  ctx.moveTo(mx, my - 4);
+  ctx.lineTo(mx, my + 4);
+  ctx.stroke();
+  ctx.restore();
+}
+
 export function drawAnimatedMouth(
   ctx: CanvasRenderingContext2D,
   mx: number,
@@ -127,16 +162,16 @@ export function drawAnimatedMouth(
       ctx.stroke();
     } else if (viseme === 'fv') {
       // Labiodental (F / V / S): upper teeth tucked gently onto lower lip
-      const h = Math.max(4.5, ry * 0.56);
+      const h = Math.max(3.2, ry * 0.42);
       ctx.fillStyle = '#3F0A16';
       ctx.beginPath();
-      ctx.roundRect(mx - rx * 0.86, my - h * 0.42, rx * 1.72, h, Math.min(3, h * 0.4));
+      ctx.roundRect(mx - rx * 0.72, my - h * 0.35, rx * 1.44, h, Math.min(3, h * 0.4));
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = '#FFFDF9';
       ctx.beginPath();
-      ctx.roundRect(mx - rx * 0.74, my - h * 0.36, rx * 1.48, Math.max(2.4, h * 0.52), 1.5);
+      ctx.roundRect(mx - rx * 0.5, my - h * 0.3, rx, Math.max(1.4, h * 0.34), 1.2);
       ctx.fill();
     } else if (viseme === 'wide_shout') {
       const h = Math.max(6.8, ry * 1.12);
@@ -182,17 +217,16 @@ export function drawAnimatedMouth(
       ctx.ellipse(mx, my + 1.0 + oRy * 0.42, oRx * 0.5, Math.max(1.8, oRy * 0.25), 0, 0, Math.PI * 2);
       ctx.fill();
     } else if (viseme === 'consonant') {
-      const h = Math.max(4.4, ry * 0.66);
-      ctx.fillStyle = '#FFFDF9';
+      const h = Math.max(3.2, ry * 0.48);
+      ctx.fillStyle = '#3F0A16';
       ctx.beginPath();
-      ctx.roundRect(mx - rx * 0.88, my - h * 0.44, rx * 1.76, h, Math.min(3.5, h * 0.45));
+      ctx.roundRect(mx - rx * 0.68, my - h * 0.38, rx * 1.36, h, Math.min(3, h * 0.4));
       ctx.fill();
       ctx.stroke();
-      ctx.lineWidth = Math.max(1.1, strokeW * 0.6);
+      ctx.fillStyle = '#FFFDF9';
       ctx.beginPath();
-      ctx.moveTo(mx - rx * 0.72, my);
-      ctx.lineTo(mx + rx * 0.72, my);
-      ctx.stroke();
+      ctx.roundRect(mx - rx * 0.4, my - h * 0.32, rx * 0.8, Math.max(1.2, h * 0.24), 1);
+      ctx.fill();
     } else {
       // mid_vowel (E / I / EE)
       const h = Math.max(4.2, ry * 0.78);
@@ -489,7 +523,8 @@ export function drawSpriteSheetActor(
   tNorm: number,
   baseScale = 1,
   lip?: LipSyncSample,
-  isSpeakerActive = false
+  isSpeakerActive = false,
+  showLipSyncGuide = false
 ) {
   const dir = pose.facing;
   const vibAmp = pose.vibrate * 5.5;
@@ -733,31 +768,38 @@ export function drawSpriteSheetActor(
       ? Math.abs(Math.sin(globalT * 10)) * 5
       : 0;
   const voiceEnergy = activeLip.energy ?? lipOpen;
-  const isStationaryWalkGrazing = isWalkSheet && !actuallyMoving && isEatingAction;
+  const isStationaryWalkGrazing =
+    isWalkSheet && !actuallyMoving && isEatingAction && !isCowActor;
+  const suppressAnimalIdleMotion =
+    (isCowActor || isGoatActor) && !actuallyMoving && !isStationaryWalkGrazing && !isEatingSheet;
   const grazingDipWave = isStationaryWalkGrazing
     ? 0.5 - 0.5 * Math.cos(globalT * 2.1 + pose.x * 4)
     : 0;
   const idleBreathWave =
-    !actuallyMoving && !isEatingSheet && !isStationaryWalkGrazing
+    !suppressAnimalIdleMotion && !actuallyMoving && !isEatingSheet && !isStationaryWalkGrazing
       ? Math.sin(globalT * 2.7 + pose.x * 5)
       : 0;
   const breathY = idleBreathWave * 1.25 * totalScale;
   const grazingSinkY = grazingDipWave * 6.0 * totalScale;
   const talkBounce =
-    !actuallyMoving && isSpeaking && voiceEnergy > 0.08 ? voiceEnergy * 2.5 * totalScale : 0;
+    !suppressAnimalIdleMotion && !actuallyMoving && isSpeaking && voiceEnergy > 0.08
+      ? voiceEnergy * 2.5 * totalScale
+      : 0;
   const talkSquashY =
-    !actuallyMoving && isSpeaking && voiceEnergy > 0.12
+    !suppressAnimalIdleMotion && !actuallyMoving && isSpeaking && voiceEnergy > 0.12
       ? 1 + voiceEnergy * 0.02
       : 1 + idleBreathWave * 0.008;
   const talkSquashX =
-    !actuallyMoving && isSpeaking && voiceEnergy > 0.12
+    !suppressAnimalIdleMotion && !actuallyMoving && isSpeaking && voiceEnergy > 0.12
       ? 1 - voiceEnergy * 0.012
       : 1 - idleBreathWave * 0.005;
 
   const moveLeanRad =
     actuallyMoving && isRunOrFlee ? 0.045 : actuallyMoving && isChargeOrAttack ? 0.065 : 0;
   const speechLeanRad =
-    !actuallyMoving && isSpeaking && voiceEnergy > 0.25 ? Math.sin(globalT * 8) * 0.018 : 0;
+    !suppressAnimalIdleMotion && !actuallyMoving && isSpeaking && voiceEnergy > 0.25
+      ? Math.sin(globalT * 8) * 0.018
+      : 0;
   const grazingLeanRad = grazingDipWave * 0.14;
 
   ctx.translate(
@@ -790,27 +832,29 @@ export function drawSpriteSheetActor(
     );
 
     // Advanced pixel-tracked 8-viseme lip-sync overlay for speaking sprites (and cleanly close mouth during silent pauses on talking sheets!)
-    if ((hasVisibleMouthShape || isTalkingSheet) && !isEatingSheet && !isSitSheet) {
+    if ((hasVisibleMouthShape || isTalkingSheet || showLipSyncGuide) && !isEatingSheet && !isSitSheet) {
       const cellCount = Math.max(1, metrics?.cellHeadOffsets?.length || frameCount);
       const cellIdx = frameIdx % cellCount;
-      const detectedAnchor = metrics?.cellMouthAnchors?.[cellIdx] ?? null;
+      const detectedAnchor =
+        asset?.source === 'builtin' ? null : metrics?.cellMouthAnchors?.[cellIdx] ?? null;
       const headOffset =
         metrics?.cellHeadOffsets && metrics.cellHeadOffsets.length > 0
           ? metrics.cellHeadOffsets[cellIdx]
           : { dxNorm: 0, dyNorm: 0 };
+      const mouthSettings = getLipSyncMouthSettings(char);
 
       const anchorX =
         detectedAnchor?.xNorm ??
-        ((asset?.mouthAnchor?.x ?? (isGoatActor ? 0.848 : isCowActor ? 0.224 : 0.514)) +
+        ((asset?.mouthAnchor?.x ?? (isGoatActor ? 0.9 : isCowActor ? 0.2 : 0.514)) +
           headOffset.dxNorm);
       const anchorY =
         detectedAnchor?.yNorm ??
         ((asset?.mouthAnchor?.y ??
-          (isGoatActor ? 0.336 : isCowActor ? 0.382 : isScaredSheet ? 0.346 : 0.208)) +
+          (isGoatActor ? 0.31 : isCowActor ? 0.4 : isScaredSheet ? 0.346 : 0.222)) +
           headOffset.dyNorm);
 
-      const mx = (anchorX - 0.5) * drawW;
-      const my = (anchorY - 0.5) * drawH;
+      const mx = (anchorX + mouthSettings.offsetX - 0.5) * drawW;
+      const my = (anchorY + mouthSettings.offsetY - 0.5) * drawH;
       const wScale = asset?.mouthAnchor?.widthScale ?? (isFarhanActor ? 0.72 : 0.92);
       const hScale = asset?.mouthAnchor?.heightScale ?? (isFarhanActor ? 0.72 : 0.92);
       const mouthW =
@@ -818,32 +862,41 @@ export function drawSpriteSheetActor(
           ? Math.max(4.4, Math.min(7.8 * totalScale, drawW * 0.025))
           : isCowActor
             ? Math.max(5.2, Math.min(8.8 * totalScale, drawW * 0.03))
-            : Math.max(4.2, Math.min(6.8 * totalScale, drawW * 0.024))) * wScale;
+            : Math.max(4.2, Math.min(6.8 * totalScale, drawW * 0.024))) *
+        wScale *
+        mouthSettings.scale;
       const mouthMaxH =
         (isGoatActor
           ? Math.max(4.6, Math.min(8.2 * totalScale, drawH * 0.03))
           : isCowActor
             ? Math.max(5.4, Math.min(9.0 * totalScale, drawH * 0.032))
-            : Math.max(4.4, Math.min(7.2 * totalScale, drawH * 0.025))) * hScale;
+            : Math.max(4.4, Math.min(7.2 * totalScale, drawH * 0.025))) *
+        hScale *
+        mouthSettings.scale;
 
       const skinTone =
         detectedAnchor?.skinHex ||
         asset?.mouthAnchor?.skin ||
         (isGoatActor ? '#c99b71' : isCowActor ? '#dc9d97' : '#aa7152');
 
-      drawFeatheredSkinPatch(
-        ctx,
-        mx,
-        my + 0.4,
-        mouthW * 1.38,
-        Math.max(mouthW * 0.85, mouthMaxH * 0.88),
-        skinTone
-      );
+      if (hasVisibleMouthShape || isTalkingSheet) {
+        drawFeatheredSkinPatch(
+          ctx,
+          mx,
+          my + 0.4,
+          mouthW * 1.38,
+          Math.max(mouthW * 0.85, mouthMaxH * 0.88),
+          skinTone
+        );
 
-      const lipToDraw: LipSyncSample = hasVisibleMouthShape
-        ? activeLip
-        : { openness: 0, width: 1, viseme: 'closed', speechActive: false };
-      drawAnimatedMouth(ctx, mx, my, lipToDraw, pose.expression, mouthW, mouthMaxH);
+        const lipToDraw: LipSyncSample = hasVisibleMouthShape
+          ? activeLip
+          : { openness: 0, width: 1, viseme: 'closed', speechActive: false };
+        drawAnimatedMouth(ctx, mx, my, lipToDraw, pose.expression, mouthW, mouthMaxH);
+      }
+      if (showLipSyncGuide) {
+        drawLipSyncMouthGuide(ctx, mx, my, mouthW, mouthMaxH);
+      }
     }
   } else {
     // Clean labeled fallback badge while image finishes loading
@@ -877,7 +930,8 @@ export function drawVideoActor(
   isAnimating: boolean,
   baseScale = 1,
   lip?: LipSyncSample,
-  isSpeakerActive = false
+  isSpeakerActive = false,
+  showLipSyncGuide = false
 ) {
   const dir = pose.facing;
   const vibAmp = pose.vibrate * 5.5;
@@ -921,7 +975,9 @@ export function drawVideoActor(
 
   const activeLip: LipSyncSample = lip ?? { openness: 0, width: 1, viseme: 'closed' };
   const speakingNow = isSpeakerActive && activeLip.openness > 0.065;
-  const talkBounce = speakingNow && !actuallyMoving ? activeLip.openness * 2.6 * totalScale : 0;
+  const suppressAnimalIdleMotion = !actuallyMoving && (isGoatActor || isCowActor);
+  const talkBounce =
+    speakingNow && !suppressAnimalIdleMotion ? activeLip.openness * 2.6 * totalScale : 0;
 
   const footSeatPx = 7 * totalScale;
 
@@ -959,7 +1015,8 @@ export function drawVideoActor(
       drawH
     );
 
-    if (speakingNow) {
+    if (speakingNow || showLipSyncGuide) {
+      const mouthSettings = getLipSyncMouthSettings(char);
       const mxNorm =
         frame.mouthXNorm ??
         asset?.mouthAnchor?.x ??
@@ -968,8 +1025,8 @@ export function drawVideoActor(
         frame.mouthYNorm ??
         asset?.mouthAnchor?.y ??
         (isCowActor ? 0.382 : isGoatActor ? 0.336 : 0.208);
-      const mx = (mxNorm - 0.5) * drawW;
-      const my = (myNorm - 0.5) * drawH;
+      const mx = (mxNorm + mouthSettings.offsetX - 0.5) * drawW;
+      const my = (myNorm + mouthSettings.offsetY - 0.5) * drawH;
       const mouthW = (isCowActor
         ? Math.max(7, drawW * 0.048)
         : isGoatActor
@@ -981,28 +1038,43 @@ export function drawVideoActor(
           ? Math.max(6, drawH * 0.044)
           : Math.max(6, drawH * 0.036)) * (asset?.mouthAnchor?.heightScale ?? 1);
 
-      // Feathered skin/muzzle base beneath opening mouth so static smile does not bleed through
-      if (activeLip.openness > 0.08 || activeLip.viseme === 'mbp') {
-        drawFeatheredSkinPatch(
+      if (speakingNow) {
+        // Feathered skin/muzzle base beneath opening mouth so static smile does not bleed through
+        if (activeLip.openness > 0.08 || activeLip.viseme === 'mbp') {
+          drawFeatheredSkinPatch(
+            ctx,
+            mx,
+            my + 0.8,
+            mouthW * mouthSettings.scale * 1.4,
+            Math.max(
+              mouthW * mouthSettings.scale * 0.85,
+              mouthMaxOpen * mouthSettings.scale * 0.9
+            ),
+            frame.mouthBgColor ||
+              (isCowActor ? '#dc9d97' : isGoatActor ? '#c99b71' : '#aa7152')
+          );
+        }
+
+        drawAnimatedMouth(
           ctx,
           mx,
-          my + 0.8,
-          mouthW * 1.4,
-          Math.max(mouthW * 0.85, mouthMaxOpen * 0.9),
-          frame.mouthBgColor ||
-            (isCowActor ? '#dc9d97' : isGoatActor ? '#c99b71' : '#aa7152')
+          my,
+          activeLip,
+          pose.expression,
+          mouthW * mouthSettings.scale,
+          mouthMaxOpen * mouthSettings.scale
         );
       }
 
-      drawAnimatedMouth(
-        ctx,
-        mx,
-        my,
-        activeLip,
-        pose.expression,
-        mouthW,
-        mouthMaxOpen
-      );
+      if (showLipSyncGuide) {
+        drawLipSyncMouthGuide(
+          ctx,
+          mx,
+          my,
+          mouthW * mouthSettings.scale,
+          mouthMaxOpen * mouthSettings.scale
+        );
+      }
     }
   } else {
     ctx.fillStyle = '#FFFFFF';
@@ -1033,7 +1105,8 @@ export function drawArticulatedRigCharacter(
   globalT: number,
   lip: LipSyncSample,
   isStick: boolean,
-  baseScale = 1
+  baseScale = 1,
+  showLipSyncGuide = false
 ) {
   const dir = pose.facing;
   const vibAmp = pose.vibrate * 6.5;
@@ -1102,7 +1175,25 @@ export function drawArticulatedRigCharacter(
     ctx.arc(8, -11, 5, 0, Math.PI * 1.5);
     ctx.stroke();
 
-    drawAnimatedMouth(ctx, 0, 5, lip, 'shocked', 11, 13);
+    const mouthSettings = getLipSyncMouthSettings(char);
+    drawAnimatedMouth(
+      ctx,
+      mouthSettings.offsetX * 76,
+      5 + mouthSettings.offsetY * 76,
+      lip,
+      'shocked',
+      11 * mouthSettings.scale,
+      13 * mouthSettings.scale
+    );
+    if (showLipSyncGuide) {
+      drawLipSyncMouthGuide(
+        ctx,
+        mouthSettings.offsetX * 76,
+        5 + mouthSettings.offsetY * 76,
+        11 * mouthSettings.scale,
+        13 * mouthSettings.scale
+      );
+    }
 
     ctx.restore();
     return;
@@ -1383,7 +1474,25 @@ export function drawArticulatedRigCharacter(
   }
 
   const talkLift = lip.openness > 0.15 ? -lip.openness * 3.2 : 0;
-  drawAnimatedMouth(ctx, eyeOffsetX, 19 + talkLift, lip, exp, 14, 18);
+  const mouthSettings = getLipSyncMouthSettings(char);
+  drawAnimatedMouth(
+    ctx,
+    eyeOffsetX + mouthSettings.offsetX * 76,
+    19 + talkLift + mouthSettings.offsetY * 76,
+    lip,
+    exp,
+    14 * mouthSettings.scale,
+    18 * mouthSettings.scale
+  );
+  if (showLipSyncGuide) {
+    drawLipSyncMouthGuide(
+      ctx,
+      eyeOffsetX + mouthSettings.offsetX * 76,
+      19 + talkLift + mouthSettings.offsetY * 76,
+      14 * mouthSettings.scale,
+      18 * mouthSettings.scale
+    );
+  }
 
   ctx.restore();
 

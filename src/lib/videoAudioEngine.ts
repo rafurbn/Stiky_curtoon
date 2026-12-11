@@ -4,6 +4,7 @@ import {
   refreshAssetCatalog,
   resolveAssetUrlWithBackup,
 } from './hybridSpriteCatalog';
+import { getCustomAudioOffsetSec, getVoiceClipStartSec } from './videoComposition';
 
 export interface AudioSession {
   stream: MediaStream;
@@ -548,7 +549,7 @@ export async function startVideoAudioSession(
 
       const backup = getAudioBackupDataUrl(ch.customAudioUrl, ch.customAudioAssetId);
       const spanKey = ch.customAudioAssetId || ch.customAudioUrl || customCharAudio;
-      const offsetInScene = cIdx === 0 ? 0.12 : Math.min(sceneDur * 0.42, 1.8);
+      const offsetInScene = getCustomAudioOffsetSec(sceneDur, cIdx);
       const absStart = sceneStart + offsetInScene;
 
       const prevSpan = customSpans[customSpans.length - 1];
@@ -706,7 +707,7 @@ export async function startVideoAudioSession(
     const buf = clipBuffers[idx];
     if (!buf) continue;
     const sStart = sceneOffsets[clip.sceneIndex] ?? 0;
-    const absStart = sStart + (clip.offsetInSceneSec ?? 0.2);
+    const absStart = sStart + getVoiceClipStartSec(clip);
 
     if (absStart + buf.duration > startOffsetSec) {
       const src = ctx.createBufferSource();
