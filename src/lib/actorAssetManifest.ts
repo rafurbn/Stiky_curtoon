@@ -80,7 +80,7 @@ export function parseActorAssetManifest(raw: unknown): ActorAssetManifestEntry[]
       typeof fileName !== 'string' ||
       fileName !== fileName.trim() ||
       fileName !== fileName.split(/[\\/]/).pop() ||
-      !/\.(png|webp|jpe?g|svg)$/i.test(fileName)
+      !/\.(png|svg)$/i.test(fileName)
     ) {
       throw new Error(`Actor asset manifest entry ${index + 1} has an invalid fileName.`);
     }

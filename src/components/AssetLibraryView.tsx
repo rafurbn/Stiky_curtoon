@@ -865,7 +865,11 @@ export function AssetLibraryView({ onAssetsUpdated }: AssetLibraryViewProps) {
               <input
                 type="file"
                 multiple
-                accept=".svg,.png,.webp,.jpg,.jpeg,.webm,.mp4,.mov,.mp3,.wav,.ogg,.m4a,image/*,video/*,audio/*"
+                accept={
+                  uploadCategory === 'sprite_actor'
+                    ? '.svg,.png,.webm,.mp4,.mov,.mp3,.wav,.ogg,.m4a,image/svg+xml,image/png,video/*,audio/*'
+                    : '.svg,.png,.webp,.jpg,.jpeg,.webm,.mp4,.mov,.mp3,.wav,.ogg,.m4a,image/*,video/*,audio/*'
+                }
                 className="hidden"
                 onChange={(e) => handleSelectFiles(e.target.files)}
               />

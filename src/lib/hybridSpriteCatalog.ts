@@ -1027,6 +1027,17 @@ function cleanOpaqueSpriteSheetWhiteBg(
     ctx.drawImage(img, 0, 0, w, h);
     const imgData = ctx.getImageData(0, 0, w, h);
     const data = imgData.data;
+    let hasTransparency = false;
+    for (let index = 3; index < data.length; index += 4) {
+      if (data[index] < 255) {
+        hasTransparency = true;
+        break;
+      }
+    }
+    if (hasTransparency) {
+      spriteMetricsByImg.set(img, measureCellBottomMetrics(data, w, h, cols, rows, actorHint));
+      return Promise.resolve(img);
+    }
 
     // Quick corner check: only strip outer background if corners are opaque near-white (e.g. PNG-traced SVGs)
     const sampleCoords = [

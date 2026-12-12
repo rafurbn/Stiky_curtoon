@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseActorAssetManifest } from '../src/lib/actorAssetManifest';
 import {
+  buildSpriteSheetCropFilter,
+  buildSpriteSheetFfmpegArgs,
+} from '../scripts/spritesheet-to-webm';
+import {
   findActiveVoiceClip,
   getCustomAudioOffsetSec,
   getLipSyncMouthSettings,
@@ -483,6 +487,28 @@ test('rejects unsafe paths and frame counts outside the declared grid', () => {
       }),
     /invalid mouthAnchor/
   );
+  assert.throws(
+    () =>
+      parseActorAssetManifest({
+        version: 1,
+        assets: [{ ...baseEntry, fileName: 'goat_run_4x2.jpg' }],
+      }),
+    /invalid fileName/
+  );
+});
+
+test('builds a PNG-to-WebM command that keeps grid timing and alpha', () => {
+  const filter = buildSpriteSheetCropFilter(4, 2);
+  assert.equal(
+    filter,
+    'crop=iw/4:ih/2:(mod(n\\,4))*(iw/4):(floor(n/4))*(ih/2),format=rgba'
+  );
+  const args = buildSpriteSheetFfmpegArgs('sheet.png', 'sheet.webm', 4, 2, 8);
+  assert.ok(args.includes('8'));
+  assert.ok(args.includes(filter));
+  assert.ok(args.includes('yuva420p'));
+  assert.ok(args.includes('0'));
+  assert.ok(!args.some((arg) => arg.includes('colorkey')));
 });
 
 test('suppresses duplicated dialogue captions but keeps distinct scene labels', () => {

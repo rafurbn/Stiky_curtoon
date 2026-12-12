@@ -709,7 +709,11 @@ async function scanFolderAssets(
       const ext = path.extname(entry.name).toLowerCase();
       const isVideoFile =
         category === 'sprite_actor' && ['.webm', '.mp4', '.mov'].includes(ext);
-      if (!['.svg', '.png', '.webp', '.jpg', '.jpeg'].includes(ext) && !isVideoFile) continue;
+      const allowedImageExtensions =
+        category === 'sprite_actor'
+          ? ['.svg', '.png']
+          : ['.svg', '.png', '.webp', '.jpg', '.jpeg'];
+      if (!allowedImageExtensions.includes(ext) && !isVideoFile) continue;
       const stem = path.basename(entry.name, ext);
       const id = stem.toLowerCase().replace(/[^a-z0-9_-]/g, '_');
       if (builtinIds.has(id)) continue;
@@ -1174,6 +1178,22 @@ app.post('/api/assets/upload', uploadAsset.single('file'), async (req, res) => {
           : category === 'prop'
             ? 'prop'
             : 'sprite_actor';
+
+    const hasPngSignature =
+      file.buffer.length >= 8 &&
+      file.buffer.subarray(0, 8).equals(
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+      );
+    if (
+      cleanCategory === 'sprite_actor' &&
+      !isVideo &&
+      !isSvg &&
+      (origExt !== '.png' || !hasPngSignature)
+    ) {
+      return res.status(400).json({
+        error: 'স্বচ্ছতা অক্ষত রাখতে অ্যাক্টর spritesheet অবশ্যই আসল PNG ফাইল হতে হবে।',
+      });
+    }
 
     const parsedCols = isVideo ? 1 : Math.max(1, Math.min(16, Number(cols) || 1));
     const parsedRows = isVideo ? 1 : Math.max(1, Math.min(8, Number(rows) || 1));

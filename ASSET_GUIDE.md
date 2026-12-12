@@ -1,10 +1,23 @@
 # Adding actor sprite sheets
 
-Add a sprite-sheet image to `public/assets/actors/` and add a matching entry to
+Add a transparent PNG sprite-sheet to `public/assets/actors/` and add a matching entry to
 `public/assets/actors/manifest.json`. Commit both files to GitHub. Once the app
 has deployed that commit, the asset API scans the folder on every catalog
 refresh, so it is available to new generations without an additional service
 or paid API.
+
+Actor sprite sheets must be PNG files to preserve transparency. JPEG/WebP
+images remain available for backgrounds, but are not discovered or accepted as
+actor sprite sheets. Browser rendering and the PNG-to-WebM converter keep the
+source alpha channel; no chroma key or opaque matte is applied to PNG input.
+To convert a sheet while preserving its grid and frame rate, run:
+
+```powershell
+npm run spritesheet-to-webm -- public/assets/actors/goat_run_4x2.png 4 2 8
+```
+
+The converter writes a same-named `.webm` file under `public/assets/videos/`.
+Its arguments are the PNG path, columns, rows, and frames per second.
 
 Each manifest entry must provide:
 
